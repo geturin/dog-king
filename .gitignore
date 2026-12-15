@@ -23,3 +23,15 @@ yarn-debug.log*
 yarn-error.log*
 *.db
 api.py
+
+# Local FastAPI environment and runtime data
+.venv/
+__pycache__/
+*.py[cod]
+*.db-*
+/data/.env
+/data/db/
+/data/bk/
+/data/todo.json
+/data/*.log*
+/data/nohup.out

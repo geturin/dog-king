@@ -1,0 +1,15 @@
+[Unit]
+Description=FastAPI (Uvicorn) Service
+After=network.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/fastapi/test
+ExecStart=/usr/bin/python3 -m uvicorn main:app --host 0.0.0.0 --port 8000
+Restart=always
+RestartSec=5
+StandardOutput=file:/home/ubuntu/fastapi/test/api.log
+StandardError=file:/home/ubuntu/fastapi/test/api.log
+
+[Install]
+WantedBy=multi-user.target

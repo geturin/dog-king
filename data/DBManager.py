@@ -4,6 +4,7 @@ from bs4 import BeautifulSoup
 import re
 from collections import defaultdict
 from datetime import datetime, timedelta
+import uuid
 
 
 class DBManager:
@@ -74,6 +75,28 @@ class DBManager:
         """
         )
 
+        # 创建adtime表
+        cursor.execute(
+            """
+        CREATE TABLE IF NOT EXISTS adtime (
+            id INTEGER PRIMARY KEY,
+            key TEXT
+        )
+        """
+        )
+
+        # 检查并插入初始数据
+        cursor.execute("SELECT COUNT(*) FROM adtime WHERE id IN (1, 2)")
+        count = cursor.fetchone()[0]
+        if count < 2:
+            current_date = datetime.now().strftime("%Y-%m-%d")
+            cursor.executemany(
+                """
+                INSERT OR IGNORE INTO adtime (id, key) VALUES (?, ?)
+                """,
+                [(1, current_date), (2, current_date)],
+            )
+
         conn.commit()
         conn.close()
 
@@ -134,7 +157,7 @@ class DBManager:
         cursor = conn.cursor()
 
         # 清空表
-        cursor.execute("DELETE FROM items")
+        cursor.execute("DELETE FROM items WHERE dtype IS NOT 2")
         cursor.execute("DELETE FROM details")
 
         # 插入新数据
@@ -332,8 +355,17 @@ class DBManager:
         return self.user_login(name, psw)
 
     def fetch_all_user_scores(self):
+        """查询所有用户的总得分，限制在adtime表中id=2的日期之前"""
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
+
+        # 获取结束日期
+        cursor.execute("SELECT key FROM adtime WHERE id = 2")
+        end_date = cursor.fetchone()[0]
+        end_date = (
+            datetime.strptime(end_date, "%Y-%m-%d") if end_date else datetime.today()
+        )
+        end_date_str = end_date.strftime("%Y-%m-%d")
 
         cursor.execute(
             """
@@ -352,8 +384,10 @@ class DBManager:
             LEFT JOIN scores s ON ug.item_id = s.item_id
             LEFT JOIN items i ON ug.item_id = i.id
             LEFT JOIN users u ON ug.uid = u.uid
+            WHERE ug.date <= ?
             GROUP BY ug.uid, u.name
-            """
+            """,
+            (end_date_str,),
         )
         records = cursor.fetchall()
         conn.close()
@@ -373,14 +407,17 @@ class DBManager:
         users = cursor.fetchall()
 
         # 获取日期范围
+        cursor.execute("SELECT key FROM adtime WHERE id = 2")
+        end_date = cursor.fetchone()[0]
+        end_date = (
+            datetime.strptime(end_date, "%Y-%m-%d") if end_date else datetime.today()
+        )
+
         cursor.execute("SELECT MIN(date) FROM user_gacha")
         start_date = cursor.fetchone()[0]
         start_date = (
-            datetime.strptime(start_date, "%Y-%m-%d")
-            if start_date
-            else datetime.today()
+            datetime.strptime(start_date, "%Y-%m-%d") if start_date else end_date
         )
-        end_date = datetime.today()
 
         # 初始化结果
         result = []
@@ -420,6 +457,102 @@ class DBManager:
 
         conn.close()
         return result
+
+    def insert_custom_item(self, img, name):
+        """插入自定义数据到 items 表，dtype 固定为 2"""
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+
+        # 生成唯一ID
+        item_id = str(uuid.uuid4())
+
+        # 插入数据
+        cursor.execute(
+            """
+            INSERT INTO items (id, img, name, dtype) VALUES (?, ?, ?, ?)
+            """,
+            (item_id, img, name, 2),
+        )
+
+        cursor.execute(
+            """
+            INSERT OR IGNORE INTO scores (item_id, item_score) VALUES (?, ?)
+            """,
+            (item_id, 0),  # 默认分数为0
+        )
+
+        conn.commit()
+        conn.close()
+
+        return {"id": item_id, "img": img, "name": name, "dtype": 2}
+
+    def delete_custom_items(self):
+        """删除所有 dtype = 2 的数据以及它们在 scores 表中的数据"""
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+
+        # 查找所有 dtype = 2 的 item 的 id
+        cursor.execute(
+            """
+            SELECT id FROM items WHERE dtype = ?
+            """,
+            (2,),
+        )
+        item_ids = [row[0] for row in cursor.fetchall()]
+
+        # 删除 items 表中 dtype = 2 的数据
+        cursor.execute(
+            """
+            DELETE FROM items WHERE dtype = ?
+            """,
+            (2,),
+        )
+
+        # 删除 scores 表中对应的 item_id 数据
+        cursor.executemany(
+            """
+            DELETE FROM scores WHERE item_id = ?
+            """,
+            [(item_id,) for item_id in item_ids],
+        )
+
+        conn.commit()
+        conn.close()
+
+        return {"deleted_items_count": len(item_ids)}
+
+    def update_adtime_date(self, ad_id, new_date):
+        """更新adtime表中指定id的日期"""
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+
+        # 更新指定id的日期
+        cursor.execute(
+            """
+            UPDATE adtime SET key = ? WHERE id = ?
+            """,
+            (new_date, ad_id),
+        )
+
+        conn.commit()
+        conn.close()
+
+        return {"id": ad_id, "new_date": new_date}
+
+    def fetch_all_adtime(self):
+        """获取adtime表中所有时间"""
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+
+        cursor.execute(
+            """
+            SELECT id, key FROM adtime
+            """
+        )
+        records = cursor.fetchall()
+
+        conn.close()
+        return [{"id": record[0], "date": record[1]} for record in records]
 
     def clear_data(self):
         """清空数据库中的数据（开发测试用）"""
