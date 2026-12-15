@@ -6,6 +6,7 @@ export type Item = {
   img: string
   dtype: number | null
   score: number
+  element?: number
 }
 export type Entry = Item & {
   details: Partial<Record<"zo" | "bu" | "get", number>>
@@ -26,6 +27,8 @@ export type Results = {
 export type Season = Archive &
   Pick<Results, "start_date" | "last_date" | "open_date"> & {
     count: number
+    copies: number
+    reports: number
     leaders: string[]
     high_score: number | null
     error?: string
@@ -37,6 +40,8 @@ export type Pending = {
   registered: number
 }
 export type RecordsByDate = Record<string, string>
+export const elements = ["火", "水", "土", "风", "光", "暗"]
+export const itemTypes = ["武器", "召唤石", "自定义"]
 export type SyncStatus = {
   state: "idle" | "running" | "done" | "error"
   message: string

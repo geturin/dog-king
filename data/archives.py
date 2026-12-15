@@ -94,6 +94,8 @@ class Library:
                     last_date=data["last_date"],
                     open_date=data["open_date"],
                     count=len(users),
+                    reports=sum(len(user["days"]) for user in users),
+                    copies=data["copies"],
                     leaders=leaders,
                     high_score=users[0]["total_score"] if users else None,
                 )

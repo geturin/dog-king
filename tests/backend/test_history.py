@@ -97,3 +97,50 @@ def test_old_images_retain_snapshot_bytes_and_never_hotlink(client, db, monkeypa
     local = past["items"][0]["img"]
     assert local.endswith(".webp") and client.get("https://testserver" + local).content == picture
     assert saved.read_bytes() == before and calls == [url]
+
+
+def test_published_drop_counts_and_attributes_are_snapshot_local(client, db, player):
+    with db.connection(write=True) as conn:
+        conn.execute("INSERT INTO users (uid,name) VALUES (2,'空报分')")
+        conn.executemany(
+            "INSERT INTO user_gacha VALUES (?,?,?)",
+            [
+                ("1", "w1", "2025-12-22"),
+                ("1", "w1", "2025-12-22"),
+                ("2", "", "2025-12-22"),
+                ("1", "w1", "2025-12-23"),
+                ("1", "s1", "2025-12-24"),
+            ],
+        )
+        # Legacy rows can repeat a detail field and must never multiply results.
+        conn.execute("INSERT INTO details VALUES ('w1','zo',1)")
+    backup(db, "去冬")
+    with db.connection(write=True) as conn:
+        conn.execute("UPDATE details SET value=5 WHERE id='w1' AND key='zo'")
+        conn.execute("UPDATE adtime SET key='2025-12-24' WHERE id=2")
+    summary = client.get("history").json()[0]
+    assert (summary["copies"], summary["reports"], summary["count"]) == (3, 3, 2)
+    archive = client.get("results", params={"archive": summary["id"]}).json()
+    assert archive["copies"] == 3
+    assert [(i["id"], i["element"]) for i in archive["items"]] == [("w1", 1)]
+    assert archive["users"][0]["days"][0]["ids"] == ["w1", "w1"]
+    assert archive["users"][0]["total_score"] == 9
+    assert archive["users"][1]["days"][0]["ids"] == []
+
+    live = client.get("results").json()
+    assert live["copies"] == 4
+    assert [(i["id"], i["element"]) for i in live["items"]] == [("w1", 5), ("s1", 2)]
+
+
+def test_optional_element_is_missing_for_legacy_or_invalid_details(client, db, player):
+    with db.connection(write=True) as conn:
+        conn.execute("INSERT INTO user_gacha VALUES ('1','w1','2025-12-23')")
+        conn.execute("UPDATE details SET value=99 WHERE key='zo'")
+    assert "element" not in client.get("results").json()["items"][0]
+    saved = backup(db, "旧属性")
+    with closing(sqlite3.connect(saved)) as conn, conn:
+        conn.execute("ALTER TABLE details RENAME COLUMN value TO legacy")
+    season = client.get("history").json()[0]
+    result = client.get("results", params={"archive": season["id"]}).json()
+    assert "element" not in result["items"][0]
+    assert result["copies"] == 1

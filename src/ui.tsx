@@ -1,54 +1,30 @@
-import { AlertCircle, ArrowLeft, LoaderCircle, PawPrint, RotateCw, X } from "lucide-react"
+import { AlertCircle, ArrowLeft, LoaderCircle, Inbox, RotateCw, X } from "lucide-react"
 import { useEffect, useRef, type ReactNode } from "react"
 import { Link } from "react-router-dom"
 import { pictureUrl } from "./api"
 import type { Item } from "./model"
 
 export function Avatar({ uid }: { uid: number }) {
-  const n = (uid - 1) % 8
+  const n = (((uid - 1) % 8) + 8) % 8
   return (
     <span
       aria-hidden="true"
-      className="avatar"
-      style={{ backgroundPosition: `${((n % 4) * 100) / 3}% ${n < 4 ? 0 : 100}%` }}
+      className={n < 4 ? "avatar" : "avatar crew"}
+      style={{ backgroundPosition: `${(n % 2) * 100}% ${n % 4 < 2 ? 0 : 100}%` }}
     />
   )
 }
 
-export function Medal({ rank }: { rank: number }) {
-  if (rank > 3) return <span className="rank">{rank}</span>
-  const [rim, fill, shine, ink, ribbon] = [
-    ["#dd8205", "#ffbd21", "#ffed96", "#904707", "#fc6958"],
-    ["#93a8c6", "#c3d3ea", "#f0f8ff", "#495e82", "#5d97ef"],
-    ["#c27039", "#f09b61", "#ffdbac", "#793f24", "#e9784b"],
-  ][rank - 1]
-  return (
-    <span className="rank medal">
-      <svg viewBox="0 0 36 40" aria-hidden="true">
-        <path d="M9 21 5 38l6-3 4 4 4-15 3 15 4-4 6 3-5-17Z" fill={ribbon} />
-        <circle cx="18" cy="17" r="15" fill={rim} />
-        <circle cx="18" cy="16" r="14.5" fill={fill} stroke={rim} />
-        <path d="M4 16a14 14 0 0 1 28 0c-5-6-23-5-28 0" fill={shine} />
-        <circle cx="18" cy="16" r="11.5" fill={fill} stroke={rim} />
-        <path
-          d="M8 17a10 10 0 0 1 15-10"
-          fill="none"
-          stroke={shine}
-          strokeWidth="2"
-          strokeLinecap="round"
-        />
-      </svg>
-      <b style={{ color: ink }}>{rank}</b>
-    </span>
-  )
+export function Rank({ rank }: { rank: number }) {
+  return <span className={rank === 1 ? "rank first" : "rank"}>{String(rank).padStart(2, "0")}</span>
 }
 
-export function Picture({ item }: { item: Item }) {
+export function Picture({ item, decorative = false }: { item: Item; decorative?: boolean }) {
   return (
     <img
       loading="lazy"
       src={pictureUrl(item.img)}
-      alt={item.name}
+      alt={decorative ? "" : item.name}
       title={item.name}
       onError={(e) => {
         const img = e.currentTarget
@@ -83,7 +59,7 @@ export function LoadState({ error, retry }: { error?: string; retry: () => void 
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="empty">
-      <PawPrint className="empty-icon" />
+      <Inbox className="empty-icon" />
       <strong>{title}</strong>
       {children}
     </div>

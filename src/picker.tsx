@@ -3,6 +3,7 @@ import { Check, ChevronUp, Minus, Plus, Trash2, X } from "lucide-react"
 import { Link } from "react-router-dom"
 import { ApiError, messageOf, post, useResource } from "./api"
 import { useAccount } from "./auth"
+import { clearDraft, restoreDraft, saveDraft } from "./draft"
 import { Catalog } from "./Catalog"
 import {
   countItems,
@@ -190,10 +191,11 @@ function Report({
   allowed: string
   refresh: () => void
 }) {
-  const { setUser } = useAccount()
+  const { refresh: refreshSession } = useAccount()
   const [date, setDate] = useState(allowed)
   const [saved, setSaved] = useState(records)
-  const [ids, setIds] = useState(() => splitIds(records[allowed]))
+  const [restored, setRestored] = useState(() => restoreDraft(user.uid, allowed, records[allowed]))
+  const [ids, setIds] = useState(() => restored ?? splitIds(records[allowed]))
   const [busy, setBusy] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [error, setError] = useState("")
@@ -202,11 +204,18 @@ function Report({
   const [stale, setStale] = useState(false)
   const readOnly = date !== allowed
   const submitted = Object.hasOwn(saved, allowed)
-  const update = useCallback((next: string[]) => {
-    setIds(next)
-    setError("")
-    setSuccess("")
-  }, [])
+  const previous = saved[allowed] ?? null
+  const dirty = ids.join(",") !== (previous ?? "")
+  const update = useCallback(
+    (next: string[]) => {
+      saveDraft({ uid: user.uid, date: allowed, previous, value: next.join(",") })
+      setRestored(null)
+      setIds(next)
+      setError("")
+      setSuccess("")
+    },
+    [user.uid, allowed, previous],
+  )
 
   async function save() {
     if (busy || readOnly) return
@@ -218,14 +227,20 @@ function Report({
       const result = await post<RecordsByDate>("/updateUserScore/", {
         uid: user.uid,
         date,
+        previous,
         value: ids.join(","),
       })
+      clearDraft()
+      setRestored(null)
       setSaved(result)
       setIds(splitIds(result[date]))
       setSuccess("报分已保存")
     } catch (err) {
       setError(messageOf(err))
-      setExpired(err instanceof ApiError && err.status === 401)
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        setExpired(true)
+        await refreshSession()
+      }
       setStale(err instanceof ApiError && err.status === 409)
     } finally {
       setBusy(false)
@@ -240,6 +255,7 @@ function Report({
           <p>
             {user.name} · {dateText(allowed, false)}
             {submitted ? " 已报分" : " 待报分"}
+            {!readOnly && dirty && (restored ? " · 已恢复未提交的草稿" : " · 修改未提交")}
           </p>
         </div>
         <div className="date-actions">
@@ -279,12 +295,16 @@ function Report({
           readOnly ? (
             <p className="cart-note">仅可修改 {dateText(allowed, false)} 的报分</p>
           ) : expired ? (
-            <button className="text-action" onClick={() => setUser(null)}>
+            <button className="text-action" onClick={refreshSession}>
               重新登录
             </button>
           ) : stale ? (
             <button className="text-action" onClick={refresh}>
               重新加载
+            </button>
+          ) : restored && dirty ? (
+            <button className="text-action" onClick={() => update(splitIds(saved[allowed]))}>
+              放弃草稿
             </button>
           ) : success ? (
             <Link className="text-action cart-success-link" to="/leaderboard">

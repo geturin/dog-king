@@ -7,6 +7,7 @@ import secrets
 import time
 
 SESSION_DURATION = 30 * 86400
+TAB_DURATION = 12 * 3600
 PREFIX = "scrypt$"
 HASH_FORMAT = re.compile(r"scrypt\$[0-9a-f]{32}\$[0-9a-f]{128}")
 
@@ -37,7 +38,7 @@ def digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def sign_in(conn, name, password, *, register):
+def sign_in(conn, name, password, *, register, duration=SESSION_DURATION):
     if not name.strip() or not password.strip():
         raise InvalidRequest("请输入用户名和密码")
     name = name.strip()
@@ -66,7 +67,7 @@ def sign_in(conn, name, password, *, register):
     conn.execute("DELETE FROM dogking_sessions WHERE expires <= ?", (now,))
     conn.execute(
         "INSERT INTO dogking_sessions(token_hash, uid, expires) VALUES (?, ?, ?)",
-        (digest(token), uid, now + SESSION_DURATION),
+        (digest(token), uid, now + duration),
     )
     return {"uid": uid, "name": name}, token
 

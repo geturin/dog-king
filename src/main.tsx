@@ -1,58 +1,72 @@
 import { StrictMode, useEffect, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom"
-import { ChevronDown, LogOut, Menu, UserRound, X } from "lucide-react"
-import "@fontsource-variable/nunito"
+import { LogOut, Menu, UserRound, X } from "lucide-react"
+import "@fontsource-variable/space-grotesk"
 import "@fontsource-variable/noto-sans-sc"
-import { post, messageOf } from "./api"
+import { messageOf } from "./api"
 import { AccountProvider, AuthPage, useAccount } from "./auth"
 import { Avatar, Empty, Notice } from "./ui"
-import { BoardPage, HistoryPage, PlayerPage } from "./standings"
+import { HistoryPage } from "./History"
+import { BoardPage, PlayerPage } from "./standings"
 import { ReportPage } from "./picker"
+import { AnalysisPage } from "./Analysis"
 import { Management } from "./management"
 import "./styles.css"
 import "./board.css"
 import "./workspace.css"
+import "./analysis.css"
 
 const pages = [
   { path: "/", label: "首页" },
   { path: "/Update", label: "报分" },
   { path: "/leaderboard", label: "排行榜" },
+  { path: "/analysis", label: "出货分析" },
   { path: "/history", label: "历史记录" },
 ]
 // Management is direct-URL only. Never add these paths to participant navigation.
 const adminRoutes = ["/date", "/item_score", "/items"]
-function Header() {
-  const { user, setUser } = useAccount()
+function sectionPath(pathname: string, search: string) {
+  const path = pathname.toLowerCase().replace(/\/+$/, "") || "/"
+  if (path === "/view") return new URLSearchParams(search).has("archive") ? "/history" : "/leaderboard"
+  if (path === "/register") return "/update"
+  if (path.endsWith("/analysis")) return "/analysis"
+  if (path.startsWith("/history/")) return "/history"
+  return path
+}
+
+function Header({ section }: { section: string }) {
+  const { user, signOut, notice } = useAccount()
   const navigate = useNavigate()
-  const [menu, setMenu] = useState<"links" | "account" | null>(null)
+  const [menu, setMenu] = useState(false)
+  const [leaving, setLeaving] = useState(false)
   const [error, setError] = useState("")
   const location = useLocation()
-  const path = location.pathname.toLowerCase()
-  const activePath =
-    path === "/view"
-      ? new URLSearchParams(location.search).has("archive")
-        ? "/history"
-        : "/leaderboard"
-      : path === "/register"
-        ? "/update"
-        : path
+  const path = location.pathname.toLowerCase().replace(/\/+$/, "") || "/"
+  const signedIn = Boolean(user)
   const ref = useRef<HTMLElement>(null)
 
   useEffect(() => {
-    setMenu(null)
+    setMenu(false)
     setError("")
-    window.scrollTo(0, 0)
-    const title = document.querySelector("h1")?.textContent
-    document.title = title ? title + " · 狗王赛" : "狗王赛"
   }, [location])
+  useEffect(() => {
+    window.scrollTo(0, 0)
+  }, [path])
+  useEffect(() => {
+    // Logging in, expiring and switching accounts all keep the same /Update URL.
+    let title = document.querySelector("main h1")?.textContent
+    if (path === "/update") title = signedIn ? "我的报分" : "登录报分"
+    if (path === "/view") title = "个人明细"
+    document.title = title ? title + " · 狗王赛" : "狗王赛"
+  }, [path, signedIn])
   useEffect(() => {
     if (!menu) return
     function close(e: Event) {
-      if (!ref.current?.contains(e.target as Node)) setMenu(null)
+      if (!ref.current?.contains(e.target as Node)) setMenu(false)
     }
     function escape(e: KeyboardEvent) {
-      if (e.key === "Escape") setMenu(null)
+      if (e.key === "Escape") setMenu(false)
     }
     document.addEventListener("pointerdown", close)
     document.addEventListener("keydown", escape)
@@ -63,26 +77,28 @@ function Header() {
   }, [menu])
 
   async function logout() {
+    if (leaving) return
+    setError("")
+    setLeaving(true)
     try {
-      await post("/logout")
-      setUser(null)
-      navigate("/")
+      await signOut()
+      navigate("/", { replace: true })
     } catch (e) {
-      setError(messageOf(e))
+      setError("退出未完成，" + messageOf(e))
+    } finally {
+      setLeaving(false)
     }
   }
   return (
     <header ref={ref} className="site-header">
       <div className="container nav-inner">
         <Link className="brand" to="/">
-          <img alt="" src="/art/mark.svg" />
+          <span aria-hidden="true" className="brand-mark" />
           狗王赛
         </Link>
-        <nav className={menu === "links" ? "page-links opened" : "page-links"} aria-label="主导航">
+        <nav className={menu ? "page-links opened" : "page-links"} aria-label="主导航">
           {pages.map((link) => {
-            const current =
-              activePath === link.path.toLowerCase() ||
-              (link.path === "/history" && activePath.startsWith("/history/"))
+            const current = section === link.path.toLowerCase()
             return (
               <Link key={link.path} to={link.path} aria-current={current ? "page" : undefined}>
                 {link.label}
@@ -93,28 +109,19 @@ function Header() {
         <div className="nav-right">
           {user ? (
             <div className="account-wrap">
-              <button
+              <Link
                 className="profile"
-                aria-expanded={menu === "account"}
-                onClick={() => setMenu(menu === "account" ? null : "account")}
+                to="/Update"
+                aria-label={user.name + "，我的报分"}
+                title={user.name + " · 我的报分"}
               >
                 <Avatar uid={user.uid} />
                 <span>{user.name}</span>
-                <ChevronDown />
+              </Link>
+              <button className="logout" type="button" onClick={logout} disabled={leaving}>
+                <LogOut aria-hidden="true" />
+                {leaving ? "正在退出" : "退出登录"}
               </button>
-              {menu === "account" && (
-                <div className="account-menu">
-                  <Link to="/Update">
-                    <UserRound />
-                    我的报分
-                  </Link>
-                  <button onClick={logout}>
-                    <LogOut />
-                    退出登录
-                  </button>
-                  <Notice error={error} />
-                </div>
-              )}
             </div>
           ) : (
             <Link className="login-link" to="/Update">
@@ -125,33 +132,42 @@ function Header() {
           <button
             className="icon-button menu-toggle"
             aria-label="导航菜单"
-            aria-expanded={menu === "links"}
-            onClick={() => setMenu(menu === "links" ? null : "links")}
+            aria-expanded={menu}
+            onClick={() => setMenu(!menu)}
           >
-            {menu === "links" ? <X /> : <Menu />}
+            {menu ? <X /> : <Menu />}
           </button>
         </div>
       </div>
+      {(error || notice) && (
+        <div className="container account-notice">
+          <Notice error={error} message={notice} />
+        </div>
+      )}
     </header>
   )
 }
 
 function App() {
   const { user, demo } = useAccount()
-  const { pathname } = useLocation()
-  const isAuth = !user && ["/update", "/register"].includes(pathname.toLowerCase())
+  const { pathname, search } = useLocation()
+  const section = sectionPath(pathname, search)
   return (
-    <div className={`app ${pathname === "/" ? "home" : isAuth ? "account-page" : "subpage"}`}>
-      <div className="sky" aria-hidden="true" />
-      <Header />
+    <div className="app" data-section={section}>
+      <Header section={section} />
       <Routes>
         <Route path="/" element={<BoardPage home />} />
         <Route path="/leaderboard" element={<BoardPage />} />
         <Route path="/leaderborad" element={<Navigate to="/leaderboard" replace />} />
+        <Route path="/analysis" element={<AnalysisPage />} />
+        <Route path="/history/:archive/analysis" element={<AnalysisPage />} />
         <Route path="/history" element={<HistoryPage />} />
         <Route path="/history/:archive" element={<BoardPage />} />
         <Route path="/view" element={<PlayerPage />} />
-        <Route path="/Update" element={user ? <ReportPage user={user} /> : <AuthPage key="login" />} />
+        <Route
+          path="/Update"
+          element={user ? <ReportPage key={user.uid} user={user} /> : <AuthPage key="login" />}
+        />
         <Route path="/register" element={<AuthPage key="register" register />} />
         {adminRoutes.map((path) => (
           <Route key={path} path={path} element={<Management section={path} />} />
@@ -170,6 +186,7 @@ function App() {
       <footer className="container site-footer">
         <span>{demo ? "狗王赛 · 演示数据" : "狗王赛"}</span>
         <Link to="/leaderboard">排行榜</Link>
+        <Link to="/analysis">出货分析</Link>
         <Link to="/history">历史记录</Link>
       </footer>
     </div>

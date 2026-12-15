@@ -172,3 +172,73 @@ def test_extreme_year_does_not_expand_millions_of_blank_rows(client, player):
     assert client.post("updateAdTime/?id=2&date=9999-12-31").is_success
     assert client.get("results").json()["users"][0]["total_score"] == 7
     assert client.post("allDaliyScores/").status_code == 422
+
+
+def test_session_modes_keep_cookie_private_and_allow_revocation(client, db):
+    from accounts import SESSION_DURATION, TAB_DURATION, digest
+    from dog_api import FRAME_COOKIE, TAB_HEADER
+
+    login = {"name": "冬夜", "psw": "测试专用"}
+    account = client.post("register", json=login)
+    assert set(account.json()) == {"uid", "name"}
+    assert f"Max-Age={SESSION_DURATION}" in account.headers["set-cookie"]
+    assert "SameSite=lax" in account.headers["set-cookie"]
+    assert "no-store" in account.headers["cache-control"]
+    standard_token = client.cookies[COOKIE]
+
+    frame = {"X-DogKing-Embedded": "1"}
+    assert client.get("session", headers=frame).json()["user"] is None
+    response = client.post("login", json=login, headers=frame)
+    cookie = response.headers["set-cookie"]
+    assert set(response.json()) == {"uid", "name"}
+    for flag in (FRAME_COOKIE, "SameSite=none", "Secure", "HttpOnly", "Partitioned"):
+        assert flag in cookie
+    assert client.get("session", headers=frame).json()["user"] == account.json()
+    assert "Partitioned" in client.post("logout", headers=frame).headers["set-cookie"]
+    assert client.get("session", headers=frame).json()["user"] is None
+    assert client.get("session").json()["user"] == account.json()
+
+    fallback = client.post("login", json={**login, "mode": "tab"})
+    assert "set-cookie" not in fallback.headers and "no-store" in fallback.headers["cache-control"]
+    token = fallback.json()["tab_token"]
+    assert token != standard_token
+    assert client.get("session").json()["user"] is None
+    headers = {TAB_HEADER: token}
+    assert client.get("session", headers=headers).json()["user"] == account.json()
+    assert client.post("updateUserScore/", json=REPORT, headers=headers).is_success
+    with db.connection() as conn:
+        saved, duration = conn.execute(
+            "SELECT token_hash, expires - unixepoch() FROM dogking_sessions WHERE uid=1"
+        ).fetchone()
+        assert saved == digest(token)
+        assert 0 < duration <= TAB_DURATION < SESSION_DURATION
+    assert client.post("logout", headers=headers).is_success
+    assert client.get("session", headers=headers).json()["user"] is None
+    assert client.post("updateUserScore/", json=REPORT, headers=headers).status_code == 401
+
+
+def test_expired_tab_cannot_silently_use_another_login(client, db, player):
+    from dog_api import TAB_HEADER
+
+    assert client.get("session", headers={TAB_HEADER: "expired"}).json()["user"] is None
+    assert (
+        client.post("updateUserScore/", headers={TAB_HEADER: "expired"}, json=REPORT).status_code == 401
+    )
+    with db.connection(write=True) as conn:
+        conn.execute("UPDATE dogking_sessions SET expires=0")
+    assert client.get("session").json()["user"] is None
+    assert client.post("updateUserScore/", json=REPORT).status_code == 401
+
+
+def test_report_rejects_stale_tabs_even_for_an_empty_previous_selection(client, player):
+    new = {**REPORT, "previous": None}
+    assert client.post("updateUserScore/", json={**new, "value": ""}).is_success
+    assert client.post("updateUserScore/", json=new).status_code == 409
+    assert client.post("updateUserScore/", json={**REPORT, "previous": ""}).is_success
+    assert (
+        client.post("updateUserScore/", json={**REPORT, "previous": "", "value": "s1"}).status_code
+        == 409
+    )
+    assert client.get("getuUserScoreGroupByDate", params={"uid": 1}).json() == {DAY: REPORT["value"]}
+    edit = {**REPORT, "previous": REPORT["value"], "value": "s1"}
+    assert client.post("updateUserScore/", json=edit).json() == {DAY: "s1"}

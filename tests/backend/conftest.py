@@ -10,7 +10,7 @@ from images import PLACEHOLDER
 
 @pytest.fixture
 def picture():
-    return (Path(__file__).resolve().parents[2] / "public" / "art" / "champion.webp").read_bytes()
+    return (Path(__file__).resolve().parents[2] / "public" / "art" / "players.webp").read_bytes()
 
 
 @pytest.fixture

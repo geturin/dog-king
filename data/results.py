@@ -38,6 +38,16 @@ def score_rows(conn, cutoff):
     )
 
 
+def add_elements(conn, items):
+    """Read optional attributes from this event only. Some early copies lack details."""
+    columns = {column[1] for column in conn.execute("PRAGMA table_info(details)")}
+    if {"id", "key", "value"} <= columns:
+        # A separate pass keeps duplicate detail rows from multiplying scores.
+        for item_id, value in conn.execute("SELECT id, value FROM details WHERE key='zo'"):
+            if item_id in items and value in range(1, 7):
+                items[item_id]["element"] = value
+
+
 def standings(conn, images: ImageStore, *, with_items=True) -> dict:
     """Build the chart, totals and item details from the same published rows."""
     timing = dates(conn)
@@ -45,6 +55,7 @@ def standings(conn, images: ImageStore, *, with_items=True) -> dict:
     items = {}
     start = None
     last = None
+    copies = 0
     for uid, name, day, item_id, img, title, dtype, score in score_rows(conn, timing["open_date"]):
         start = start or day
         last = day
@@ -54,6 +65,7 @@ def standings(conn, images: ImageStore, *, with_items=True) -> dict:
             entries.append({"date": day, "score": 0, "ids": []})
         if not item_id:
             continue
+        copies += 1
         value = points(dtype, score)
         user["total_score"] += value
         entries[-1]["score"] += value
@@ -68,11 +80,14 @@ def standings(conn, images: ImageStore, *, with_items=True) -> dict:
                     "score": value,
                 }
 
+    if items:
+        add_elements(conn, items)
     ordered = sorted(users.values(), key=lambda u: (-u["total_score"], u["uid"]))
     return {
         **timing,
         "start_date": start,
         "last_date": last,
+        "copies": copies,
         "users": ordered,
         "items": list(items.values()),
     }

@@ -1,9 +1,16 @@
-import { ChartSpline } from "lucide-react"
 import { useMemo, useState } from "react"
 import { chartDates, dateText, itemFor, series, type Day, type Results } from "./model"
 import { Picture } from "./ui"
 
-const palette = ["#3475f6", "#fe9945", "#16b79b", "#9870ef", "#f36286", "#0786a1", "#bb7a26", "#72a431"]
+// Repeat the four spot inks used for the portraits, with a second stroke style
+// where two players share an ink. Selecting a name always isolates one series.
+const inks = ["#d53225", "#793887", "#793887", "#d53225", "#007849", "#2148b8", "#2148b8", "#007849"]
+const patterns = ["", "7 5", "2 4", "11 4 2 4"]
+function dash(uid: number) {
+  const index = (((uid - 1) % 16) + 16) % 16
+  const paired = index % 4 >= 2
+  return patterns[(index >= 8 ? 2 : 0) + Number(paired)]
+}
 
 function niceStep(max: number) {
   const unit = Math.pow(10, Math.floor(Math.log10(Math.max(max / 4, 1))))
@@ -12,27 +19,10 @@ function niceStep(max: number) {
 
 const width = 600
 const height = 224
-function curve(points: { x: number; y: number }[]) {
-  return points
-    .map(({ x, y }, index) => {
-      if (index === 0) return `M${x},${y}`
-      const before = points[index - 1]
-      const bend = (x - before.x) * 0.32
-      const previous = points[index - 2] || before
-      const next = points[index + 1] || points[index]
-      // Limit slopes to the adjacent intervals so the curve never overshoots a score.
-      const slope = (a: number, b: number) => (a * b > 0 ? ((2 * a * b) / (a + b)) * 0.32 : 0)
-      const left = slope(before.y - previous.y, y - before.y)
-      const right = slope(y - before.y, next.y - y)
-      return `C${before.x + bend},${before.y + left} ${x - bend},${y - right} ${x},${y}`
-    })
-    .join(" ")
-}
-
 function Graph({ data, compact, cumulative }: { data: Results; compact: boolean; cumulative: boolean }) {
   const dates = useMemo(() => chartDates(data), [data])
   const names = compact ? data.users.slice(0, 5) : data.users
-  const colors = names.map((_, i) => palette[i] || `hsl(${(i * 137 + 23) % 360},65%,42%)`)
+  const colors = names.map((u) => inks[(((u.uid - 1) % 8) + 8) % 8])
   const [focus, setFocus] = useState<number | null>(null)
   const [index, setIndex] = useState<number | null>(null)
   const lines = names.map((user, i) => ({ user, i, days: series(user, dates, cumulative) }))
@@ -42,7 +32,7 @@ function Graph({ data, compact, cumulative }: { data: Results; compact: boolean;
   )
   const getX = (i: number) => (dates.length <= 1 ? 0.5 : i / (dates.length - 1))
   const getY = (day: Day) => 1 - day.score / (step * 4)
-  const colorsFor = (i: number) => (focus !== null && focus !== names[i].uid ? "#b0bfd2" : colors[i])
+  const colorsFor = (i: number) => (focus !== null && focus !== names[i].uid ? "#b7b6b3" : colors[i])
   const itemMap = new Map(data.items.map((item) => [item.id, item]))
   const ticks = [
     ...new Set(
@@ -69,7 +59,13 @@ function Graph({ data, compact, cumulative }: { data: Results; compact: boolean;
           aria-valuemin={1}
           aria-valuemax={dates.length}
           aria-valuenow={(index ?? dates.length - 1) + 1}
-          aria-valuetext={dates[index ?? dates.length - 1]}
+          aria-valuetext={[
+            dates[index ?? dates.length - 1],
+            ...visible.map(
+              ({ user, days }) =>
+                user.name + " " + (days[index ?? dates.length - 1]?.score ?? 0) + " 分",
+            ),
+          ].join("，")}
           onKeyDown={(event) => {
             if (event.key === "Escape") {
               setIndex(null)
@@ -104,27 +100,22 @@ function Graph({ data, compact, cumulative }: { data: Results; compact: boolean;
           }}
         >
           <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true">
-            <defs>
-              <linearGradient id="shade" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={colors[0]} stopOpacity=".11" />
-                <stop offset="100%" stopColor={colors[0]} stopOpacity=".01" />
-              </linearGradient>
-            </defs>
             {visible
               .slice()
               .reverse()
               .map(({ days, i }) => {
-                const path = curve(days.map((day, j) => ({ x: getX(j) * width, y: getY(day) * height })))
+                const path = days
+                  .map((day, j) => `${j === 0 ? "M" : "L"}${getX(j) * width},${getY(day) * height}`)
+                  .join(" ")
                 return (
                   <g key={i}>
-                    {i === 0 && dates.length > 1 && (
-                      <path fill="url(#shade)" d={`${path} L${width},${height} L0,${height} Z`} />
-                    )}
                     <path
                       fill="none"
                       d={path}
                       stroke={colors[i]}
-                      strokeWidth="3"
+                      strokeWidth={i === 0 || focus !== null ? 3.3 : 2.3}
+                      strokeDasharray={dash(names[i].uid)}
+                      strokeLinejoin="round"
                       strokeLinecap="round"
                       vectorEffect="non-scaling-stroke"
                     />
@@ -190,7 +181,15 @@ function Graph({ data, compact, cumulative }: { data: Results; compact: boolean;
               setIndex(null)
             }}
           >
-            <i style={{ color: colorsFor(i) }} />
+            <svg className="sample" viewBox="0 0 28 10" aria-hidden="true">
+              <path
+                d="M0 5H28"
+                stroke={colorsFor(i)}
+                strokeWidth="2.5"
+                strokeDasharray={dash(user.uid)}
+              />
+              <circle cx="14" cy="5" r="3" stroke={colorsFor(i)} strokeWidth="2" fill="var(--page)" />
+            </svg>
             {user.name}
           </button>
         ))}
@@ -204,10 +203,7 @@ export function Trend({ data, compact = false }: { data: Results; compact?: bool
   return (
     <section className="panel trend">
       <div className="panel-top">
-        <h2>
-          <ChartSpline className="blue-icon" />
-          积分走势
-        </h2>
+        <h2>积分走势</h2>
         <div className="segments" role="group" aria-label="积分统计方式">
           <button aria-pressed={cumulative} onClick={() => change(true)}>
             累计

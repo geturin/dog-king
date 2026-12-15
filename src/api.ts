@@ -2,6 +2,44 @@ import { useCallback, useEffect, useState } from "react"
 
 const base = (import.meta.env.VITE_API_BASE || "").replace(/\/$/, "")
 
+// Only used when a cookie has failed an actual login round trip. Scope this
+// credential to one API, one tab and the handful of endpoints that use it.
+const tabKey = "dogking.tabSession:" + base
+const privatePaths = new Set([
+  "/session",
+  "/login",
+  "/register",
+  "/logout",
+  "/getuUserScoreGroupByDate",
+  "/updateUserScore/",
+])
+
+export function tabToken() {
+  try {
+    return sessionStorage.getItem(tabKey)
+  } catch {
+    return null
+  }
+}
+
+export function saveTabToken(token: string | null) {
+  try {
+    if (token) sessionStorage.setItem(tabKey, token)
+    else sessionStorage.removeItem(tabKey)
+    return tabToken() === token
+  } catch {
+    return false
+  }
+}
+
+function embedded() {
+  try {
+    return window.top?.location.origin !== window.location.origin
+  } catch {
+    return true
+  }
+}
+
 export function pictureUrl(path: string) {
   return (
     base +
@@ -26,12 +64,19 @@ export function messageOf(error: unknown) {
 type Options = { method?: "GET" | "POST"; body?: unknown; signal?: AbortSignal }
 export async function api<T>(path: string, { method = "GET", body, signal }: Options = {}): Promise<T> {
   const headers = new Headers({ Accept: "application/json" })
+  const privateRequest = privatePaths.has(path.split("?")[0])
+  if (privateRequest) {
+    const token = tabToken()
+    if (token) headers.set("X-DogKing-Session", token)
+    if (embedded()) headers.set("X-DogKing-Embedded", "1")
+  }
   if (body !== undefined && !(body instanceof FormData)) headers.set("Content-Type", "application/json")
   const response = await fetch(base + "/dogking" + path, {
     method,
     headers,
     credentials: "include",
     cache: "no-store",
+    redirect: privateRequest ? "error" : "follow",
     body: body instanceof FormData ? body : JSON.stringify(body),
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000),
   })

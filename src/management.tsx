@@ -83,7 +83,7 @@ function Dates() {
     <div className="management-grid">
       <section className="panel settings-form">
         <h2>
-          <CalendarDays className="blue-icon" />
+          <CalendarDays className="section-icon" />
           日期管理
         </h2>
         {score && open ? (
@@ -99,7 +99,7 @@ function Dates() {
       <section className="panel pending">
         <div className="panel-top">
           <h2>
-            <UsersRound className="blue-icon" />
+            <UsersRound className="section-icon" />
             未报分名单
           </h2>
           <button className="icon-button" aria-label="刷新未报分名单" onClick={pending.retry}>
@@ -178,7 +178,7 @@ function Sync({ items, reload }: { items: Entry[]; reload: () => void }) {
   return (
     <section className="panel settings-form">
       <h2>
-        <CloudDownload className="blue-icon" />
+        <CloudDownload className="section-icon" />
         同步图鉴
       </h2>
       <p>图鉴已有 {count} 件武器和召唤石。同步会保存图片，并保留手动分值和自定义道具。</p>
@@ -259,7 +259,7 @@ function CustomItems({ items, reload }: { items: Entry[]; reload: () => void }) 
     <section className="panel custom">
       <form className="settings-form" onSubmit={save} ref={form}>
         <h2>
-          <Upload className="blue-icon" />
+          <Upload className="section-icon" />
           自定义道具
         </h2>
         <label className="field">

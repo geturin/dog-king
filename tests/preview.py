@@ -44,7 +44,7 @@ def seed_catalog(db, source):
             ]
         shutil.copytree(source / "images", db.images.root)
     else:
-        picture = db.images.save((PROJECT / "public/art/champion.webp").read_bytes())
+        picture = db.images.save((PROJECT / "public/art/players.webp").read_bytes())
         items = [
             {"id": "w1", "name": "晨星", "img": picture, "dtype": 0, "details": {"zo": 1, "bu": 1}},
             {"id": "s1", "name": "月光", "img": picture, "dtype": 1, "details": {"zo": 2, "get": 1}},

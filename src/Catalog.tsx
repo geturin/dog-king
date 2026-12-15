@@ -7,11 +7,11 @@ import {
   Search,
   SlidersHorizontal,
 } from "lucide-react"
-import type { Entry } from "./model"
+import { elements, itemTypes, type Entry } from "./model"
 import { Empty, Picture } from "./ui"
 
 const groups = [
-  { key: "zo", label: "属性", options: ["火", "水", "土", "风", "光", "暗"] },
+  { key: "zo", label: "属性", options: elements },
   {
     key: "bu",
     label: "武器种",
@@ -19,12 +19,7 @@ const groups = [
   },
   { key: "get", label: "召唤石", options: ["普通", "贵族或季限"] },
 ] as const
-const kinds = [
-  { id: -1, label: "全部" },
-  { id: 0, label: "武器" },
-  { id: 1, label: "召唤石" },
-  { id: 2, label: "自定义" },
-]
+const kinds = [{ id: -1, label: "全部" }, ...itemTypes.map((label, id) => ({ id, label }))]
 const initial = { kind: -1, query: "", zo: [] as number[], bu: [] as number[], get: [] as number[] }
 type Filters = typeof initial
 const pageSize = 48

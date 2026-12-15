@@ -1,20 +1,9 @@
 import { useMemo, useState } from "react"
 import { Link, useParams, useSearchParams } from "react-router-dom"
-import {
-  ArrowRight,
-  CalendarDays,
-  ChevronDown,
-  ChevronRight,
-  Crown,
-  History,
-  ListChecks,
-  PenLine,
-  Trophy,
-} from "lucide-react"
+import { ArrowUpRight, CalendarDays, ChevronDown, ChevronRight, History } from "lucide-react"
 import { useResource } from "./api"
 import {
   countItems,
-  dateSpan,
   dateText,
   detailPath,
   itemFor,
@@ -23,9 +12,9 @@ import {
   type Item,
   type Player,
   type Results,
-  type Season,
 } from "./model"
-import { Avatar, Back, Empty, LoadState, Medal, Picture } from "./ui"
+import { Avatar, Back, Empty, LoadState, Rank, Picture } from "./ui"
+import { analysisPath, analyze, rankDrops } from "./analytics"
 import { Trend } from "./Trend"
 
 function MatchHeader({ data }: { data?: Results }) {
@@ -44,16 +33,15 @@ function MatchHeader({ data }: { data?: Results }) {
           </span>
         )}
         <Link className="primary report-link" to="/Update">
-          <PenLine />
           我要报分
-          <ArrowRight />
+          <ArrowUpRight />
         </Link>
       </div>
       <img
-        className="champion"
-        src="/art/champion.webp"
+        className="match-art"
+        src="/art/narmaya.webp"
         fetchPriority="high"
-        alt="戴王冠的狗王捧着奖杯"
+        alt="娜露梅娅的双色网点版画"
       />
     </section>
   )
@@ -77,10 +65,7 @@ function Ranking({ data, compact = false }: { data: Results; compact?: boolean }
   return (
     <section className={`panel ranking ${compact ? "short" : "full"}`}>
       <div className="panel-top">
-        <h2>
-          <Trophy className="gold-icon" />
-          积分排行榜
-        </h2>
+        <h2>积分排行榜</h2>
         {compact ? (
           <Link className="more" to="/leaderboard">
             查看全部
@@ -97,7 +82,7 @@ function Ranking({ data, compact = false }: { data: Results; compact?: boolean }
           return (
             <li key={user.uid}>
               <Link to={detailPath(user, data.archive)} className="rank-row">
-                <Medal rank={place} />
+                <Rank rank={place} />
                 <Avatar uid={user.uid} />
                 <span className="player-name">{user.name}</span>
                 {!compact && (
@@ -128,6 +113,42 @@ function Ranking({ data, compact = false }: { data: Results; compact?: boolean }
   )
 }
 
+function PopularDrops({ data }: { data: Results }) {
+  const top = useMemo(() => rankDrops(analyze(data).drops).slice(0, 3), [data])
+  const season = data.archive?.id
+  return (
+    <section className="panel popular">
+      <div className="panel-top">
+        <h2>出货最多的道具</h2>
+        <Link to={analysisPath(season)} className="more">
+          查看出货分析 <ArrowUpRight />
+        </Link>
+      </div>
+      {top.length ? (
+        <ol>
+          {top.map(({ item, copies, recipients, rank }) => (
+            <li key={item.id}>
+              <Link to={analysisPath(season, { item: item.id })}>
+                <Rank rank={rank} />
+                <Picture item={item} />
+                <span>
+                  <strong title={item.name}>{item.name}</strong>
+                  <small>{recipients} 人获得</small>
+                </span>
+                <b>
+                  {copies} <small>件</small>
+                </b>
+              </Link>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p>已报分的选手还没有出货。</p>
+      )}
+    </section>
+  )
+}
+
 function DailyRows({ data }: { data: Results }) {
   const days = useMemo(
     () => [...new Set(data.users.flatMap((user) => user.days.map((day) => day.date)))].sort().reverse(),
@@ -142,10 +163,7 @@ function DailyRows({ data }: { data: Results }) {
   return (
     <section className="panel daily">
       <div className="panel-top">
-        <h2>
-          <ListChecks className="blue-icon" />
-          每日报分
-        </h2>
+        <h2>每日报分</h2>
         <div className="select-date">
           <select aria-label="选择报分记录日期" value={date} onChange={(e) => setDate(e.target.value)}>
             {days.map((day) => (
@@ -188,7 +206,15 @@ export function BoardPage({ home = false }: { home?: boolean }) {
         {!home && (
           <div className="page-title">
             {archive && <Back to="/history">历史记录</Back>}
-            <h1>{archive ? data?.archive?.title || "历史赛况" : "总分排行榜"}</h1>
+            <div className="board-heading">
+              <h1>{archive ? data?.archive?.title || "历史赛况" : "总分排行榜"}</h1>
+              {data && (
+                <Link className="more" to={analysisPath(archive)}>
+                  出货分析
+                  <ArrowUpRight />
+                </Link>
+              )}
+            </div>
             {data && (
               <p>
                 {archive && "只读 · "}
@@ -210,6 +236,7 @@ export function BoardPage({ home = false }: { home?: boolean }) {
               <Ranking data={data} compact={home} />
               <Trend data={data} compact={home} />
             </div>
+            <PopularDrops data={data} />
             <DailyRows key={archive || "current"} data={data} />
           </>
         ) : (
@@ -225,64 +252,6 @@ export function BoardPage({ home = false }: { home?: boolean }) {
           </section>
         )}
       </div>
-    </main>
-  )
-}
-
-export function HistoryPage() {
-  const state = useResource<Season[]>("/history")
-  return (
-    <main className="container page narrow">
-      <div className="page-title">
-        <h1>历史记录</h1>
-        <p>查看往期排名、积分走势和个人抽取记录。</p>
-      </div>
-      <section className="panel seasons">
-        {!state.data ? (
-          <LoadState {...state} />
-        ) : !state.data.length ? (
-          <Empty title="还没有历史记录">
-            <p>归档后的赛事会自动出现在这里。</p>
-          </Empty>
-        ) : (
-          <ul>
-            {state.data.map((event) => (
-              <li key={event.id}>
-                {event.error ? (
-                  <div className="season-row unavailable">
-                    <History />
-                    <div>
-                      <strong>{event.title}</strong>
-                      <span>{event.error}</span>
-                    </div>
-                  </div>
-                ) : (
-                  <Link className="season-row" to={"/history/" + event.id}>
-                    <span className="season-icon">
-                      <Trophy />
-                    </span>
-                    <div>
-                      <strong>{event.title}</strong>
-                      <span>
-                        {event.start_date ? dateSpan(event.start_date, event.last_date) : "无报分记录"}{" "}
-                        <span className="season-size">· {event.count} 人上榜</span>
-                      </span>
-                    </div>
-                    {event.leaders.length > 0 && (
-                      <div className="winner">
-                        <Crown className="gold-icon" />
-                        {event.leaders.join("、")}
-                        <b>{event.high_score} 分</b>
-                      </div>
-                    )}
-                    <ChevronRight className="go" />
-                  </Link>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
     </main>
   )
 }
@@ -311,10 +280,13 @@ function PlayerDetails({
         <strong className="total">{user.total_score} 分</strong>
       </div>
       <section className="panel records">
-        <h2>
-          <CalendarDays className="blue-icon" />
-          报分明细
-        </h2>
+        <div className="panel-top">
+          <h2>报分明细</h2>
+          <Link to={analysisPath(data.archive?.id, { player: String(user.uid) })} className="more">
+            个人出货分析
+            <ArrowUpRight />
+          </Link>
+        </div>
         {days.map((day) => (
           <details key={day.date} open={day.date === (selectedDate || days[0].date)}>
             <summary>
