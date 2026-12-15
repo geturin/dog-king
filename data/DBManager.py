@@ -1,574 +1,200 @@
+"""SQLite storage for the current event. Archives never instantiate this class."""
+
 import sqlite3
-import requests
-from bs4 import BeautifulSoup
-import re
-from collections import defaultdict
-from datetime import datetime, timedelta
 import uuid
+from collections import defaultdict
+from contextlib import closing, contextmanager
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from accounts import InvalidRequest
+from images import PLACEHOLDER, ImageStore
+from results import dates, points
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS items (
+    id TEXT PRIMARY KEY, img TEXT, name TEXT, dtype INTEGER
+);
+CREATE TABLE IF NOT EXISTS details (
+    id TEXT REFERENCES items(id), key TEXT, value INTEGER
+);
+CREATE TABLE IF NOT EXISTS scores (
+    item_id TEXT PRIMARY KEY REFERENCES items(id), item_score INTEGER
+);
+CREATE TABLE IF NOT EXISTS users (
+    uid INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, psw TEXT, icon TEXT
+);
+CREATE TABLE IF NOT EXISTS user_gacha (uid TEXT, item_id TEXT, date TEXT);
+CREATE TABLE IF NOT EXISTS adtime (id INTEGER PRIMARY KEY, key TEXT);
+CREATE INDEX IF NOT EXISTS idx_gacha_user_day ON user_gacha(uid, date);
+CREATE INDEX IF NOT EXISTS idx_gacha_day ON user_gacha(date);
+CREATE INDEX IF NOT EXISTS idx_details_id ON details(id);
+CREATE TABLE IF NOT EXISTS dogking_sessions (
+    token_hash TEXT PRIMARY KEY, uid INTEGER, expires INTEGER
+);
+CREATE TRIGGER IF NOT EXISTS dogking_end_sessions AFTER DELETE ON users
+BEGIN
+    DELETE FROM dogking_sessions WHERE uid = old.uid;
+END;
+"""
 
 
 class DBManager:
     def __init__(self, db_path):
-        self.db_path = db_path
-        self._initialize_db()
-
-    def _initialize_db(self):
-        """初始化数据库并创建表"""
-        conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
-
-        # 创建items表
-        cursor.execute(
-            """
-        CREATE TABLE IF NOT EXISTS items (
-            id TEXT PRIMARY KEY,
-            img TEXT,
-            name TEXT,
-            dtype INTEGER
-        )
-        """
-        )
-
-        # 创建details表
-        cursor.execute(
-            """
-        CREATE TABLE IF NOT EXISTS details (
-            id TEXT,
-            key TEXT,
-            value INTEGER,
-            FOREIGN KEY (id) REFERENCES items (id)
-        )
-        """
-        )
-
-        # 创建scores表
-        cursor.execute(
-            """
-        CREATE TABLE IF NOT EXISTS scores (
-            item_id TEXT PRIMARY KEY,
-            item_score INTEGER,
-            FOREIGN KEY (item_id) REFERENCES items (id)
-        )
-        """
-        )
-
-        # 创建users表
-        cursor.execute(
-            """
-            CREATE TABLE IF NOT EXISTS users (
-                uid INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT,
-                psw TEXT,
-                icon TEXT
-            )
-        """
-        )
-
-        # 创建user_gacha表
-        cursor.execute(
-            """
-        CREATE TABLE IF NOT EXISTS user_gacha (
-            uid TEXT,
-            item_id TEXT,
-            date TEXT
-        )
-        """
-        )
-
-        # 创建adtime表
-        cursor.execute(
-            """
-        CREATE TABLE IF NOT EXISTS adtime (
-            id INTEGER PRIMARY KEY,
-            key TEXT
-        )
-        """
-        )
-
-        # 检查并插入初始数据
-        cursor.execute("SELECT COUNT(*) FROM adtime WHERE id IN (1, 2)")
-        count = cursor.fetchone()[0]
-        if count < 2:
-            current_date = datetime.now().strftime("%Y-%m-%d")
-            cursor.executemany(
-                """
-                INSERT OR IGNORE INTO adtime (id, key) VALUES (?, ?)
-                """,
-                [(1, current_date), (2, current_date)],
+        self.db_path = Path(db_path).resolve()
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.images = ImageStore(self.db_path.parent / "images")
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+            conn.executescript(SCHEMA)
+            today = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+            conn.executemany(
+                "INSERT OR IGNORE INTO adtime(id, key) VALUES (?, ?)", [(1, today), (2, today)]
             )
 
-        conn.commit()
-        conn.close()
+    @contextmanager
+    def connection(self, *, write=False):
+        with closing(sqlite3.connect(self.db_path, timeout=10)) as conn, conn:
+            if not write:
+                conn.execute("PRAGMA query_only = ON")
+            conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            yield conn
 
-    def _fetch_data_from_url(self, url, dtype=0):
-        """爬取指定URL的数据"""
-        response = requests.get(url)
-        if response.status_code == 200:
-            soup = BeautifulSoup(response.text, "html.parser")
-            target_div = soup.find(
-                "div",
-                class_=(
-                    "grablu-table-db"
-                    if dtype == 0
-                    else "gbf-table_center gbf-hyouka_table"
-                ),
-            )
-            rows = target_div.find_all("tr", class_=["ca1", "get1", "get2"])
-
-            results = []
-            for row in rows:
-                classes = row.get("class", [])
-                class_details = {}
-                for cls in classes:
-                    match = re.match(r"(zo|bu|ca|sk|sw|get)(\d+)", cls)
-                    if match:
-                        key, value = match.groups()
-                        class_details[key] = int(value)
-
-                img = row.find("img").get("data-original")
-                match = re.search(r"/([^/]+)\.jpg$", img)
-                if match:
-                    img_id = match.group(1)
-
-                result = {
-                    "id": img_id,
-                    "img": img,
-                    "name": row.get("data-col1"),
-                    "details": class_details,
-                    "dtype": dtype,
-                }
-                results.append(result)
-            return results
-        else:
-            raise Exception(f"Failed to fetch data from {url}")
-
-    def update_data(self):
-        """爬取新数据并更新数据库"""
-        # 数据来源URL
-        url1 = "https://xn--bck3aza1a2if6kra4ee0hf.gamewith.jp/article/show/74390"
-        url2 = "https://xn--bck3aza1a2if6kra4ee0hf.gamewith.jp/article/show/21495"
-
-        # 爬取数据
-        data1 = self._fetch_data_from_url(url1, dtype=0)
-        data2 = self._fetch_data_from_url(url2, dtype=1)
-
-        # 更新数据库
-        conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
-
-        # 清空表
-        cursor.execute("DELETE FROM items WHERE dtype IS NOT 2")
-        cursor.execute("DELETE FROM details")
-
-        # 插入新数据
-        for item in data1 + data2:
-            cursor.execute(
-                """
-            INSERT INTO items (id, img, name, dtype) VALUES (?, ?, ?, ?)
-            """,
-                (item["id"], item["img"], item["name"], item["dtype"]),
-            )
-
-            for key, value in item["details"].items():
-                cursor.execute(
-                    """
-                INSERT INTO details (id, key, value) VALUES (?, ?, ?)
-                """,
-                    (item["id"], key, value),
+    def save_catalog(self, items):
+        """Keep manual scores, custom items and previously reported discontinued IDs."""
+        with self.connection(write=True) as conn:
+            for item in items:
+                item_id = item["id"]
+                existing = conn.execute(
+                    "SELECT dtype, img FROM items WHERE id = ?", (item_id,)
+                ).fetchone()
+                if existing and existing[0] == 2:
+                    raise InvalidRequest("来源编号与自定义道具重复", 409)
+                image = item["img"]
+                if image == PLACEHOLDER and existing:
+                    image = self.images.local(existing[1])
+                conn.execute(
+                    """INSERT INTO items(id, img, name, dtype) VALUES (?, ?, ?, ?)
+                       ON CONFLICT(id) DO UPDATE SET img=excluded.img, name=excluded.name, dtype=excluded.dtype""",
+                    (item_id, image, item["name"], item["dtype"]),
                 )
-
-            # 如果scores表中不存在该item_id，则插入
-            cursor.execute(
-                """
-            INSERT OR IGNORE INTO scores (item_id, item_score) VALUES (?, ?)
-            """,
-                (item["id"], 0),  # 默认分数为0
-            )
-
-        conn.commit()
-        conn.close()
+                conn.execute("DELETE FROM details WHERE id = ?", (item_id,))
+                conn.executemany(
+                    "INSERT INTO details(id, key, value) VALUES (?, ?, ?)",
+                    [(item_id, k, v) for k, v in item["details"].items()],
+                )
+                conn.execute("INSERT OR IGNORE INTO scores VALUES (?, 0)", (item_id,))
 
     def fetch_items(self):
-        """查询所有items及其details，并返回JSON格式"""
-        conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
-
-        # 查询items表数据
-        cursor.execute("SELECT id, img, name, dtype FROM items")
-        items = cursor.fetchall()
-
-        # 查询details表数据
-        cursor.execute("SELECT id, key, value FROM details")
-        details = cursor.fetchall()
-
-        conn.close()
-
-        # 将details数据转换为 {id: {key: value, ...}} 的格式
-        details_dict = defaultdict(dict)
-        for item_id, key, value in details:
-            details_dict[item_id][key] = value
-
-        # 将items和details组合成JSON格式
-        result = []
-        for item_id, img, name, dtype in items:
-            result.append(
-                {
-                    "id": item_id,
-                    "img": img,
-                    "name": name,
-                    "details": details_dict.get(item_id, {}),
-                    "dtype": dtype,
-                }
-            )
-
-        return result
-
-    def update_scores(self, item_ids, new_score):
-        """更新scores表中指定item_ids的分数，并清除已有相同分数的记录"""
-        conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
-
-        # 将之前所有item_score等于new_score的记录的分数设为NULL
-        cursor.execute(
-            """
-        UPDATE scores SET item_score = 0 WHERE item_score = ?
-        """,
-            (new_score,),
-        )
-
-        # 更新指定item_ids的分数
-        cursor.executemany(
-            """
-        UPDATE scores SET item_score = ? WHERE item_id = ?
-        """,
-            [(new_score, item_id) for item_id in item_ids],
-        )
-
-        conn.commit()
-        conn.close()
-
-    def fetch_all_scores(self):
-        conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
-
-        cursor.execute(
-            """
-            SELECT item_score, GROUP_CONCAT(item_id) as item_ids
-            FROM scores
-            WHERE item_score NOT IN (0,1,3)
-            GROUP BY item_score
-        """
-        )
-        records = cursor.fetchall()
-        conn.close()
-
-        return {str(score): ids if ids else "" for score, ids in records}
-
-    def update_user_gacha(self, uid, new_item_ids, date):
-        """更新user_gacha表中指定用户的数据"""
-        conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
-
-        # 删除已有的相同uid和date的记录
-        cursor.execute(
-            """
-        DELETE FROM user_gacha WHERE uid = ? AND date = date(?)
-        """,
-            (uid, date),
-        )
-
-        # 插入新数据
-        cursor.executemany(
-            """
-        INSERT INTO user_gacha (uid, item_id, date) VALUES (?, ?, date(?))
-        """,
-            [(uid, item_id, date) for item_id in new_item_ids],
-        )
-
-        conn.commit()
-        conn.close()
-
-    def fetch_user_scores_group_by_date(self, uid):
-        conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
-
-        cursor.execute(
-            """
-            SELECT date, GROUP_CONCAT(item_id) as item_ids
-            FROM user_gacha
-            WHERE uid = ?
-            GROUP BY date
-            """,
-            (uid,),
-        )
-        records = cursor.fetchall()
-        conn.close()
-
-        return {str(date): ids if ids else "" for date, ids in records}
-
-    def fetch_all_user_name(self):
-        conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
-
-        cursor.execute(
-            """
-            SELECT name
-            FROM users            
-            """,
-        )
-        records = cursor.fetchall()
-        conn.close()
-
-        return records
-
-    def user_login(self, name, psw):
-        conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
-
-        cursor.execute(
-            """
-            SELECT uid
-            FROM users
-            WHERE name = ? AND psw = ?
-            """,
-            (name, psw),
-        )
-        user = cursor.fetchone()
-        conn.close()
-
-        return {"uid": user[0]} if user else {"uid": "0"}
-
-    def create_user(self, name, psw):
-        conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
-
-        cursor.executemany(
-            """
-        INSERT INTO users (name , psw) VALUES (?, ?)
-        """,
-            [(name, psw)],
-        )
-
-        conn.commit()
-        conn.close()
-
-        return self.user_login(name, psw)
-
-    def fetch_all_user_scores(self):
-        """查询所有用户的总得分，限制在adtime表中id=2的日期之前"""
-        conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
-
-        # 获取结束日期
-        cursor.execute("SELECT key FROM adtime WHERE id = 2")
-        end_date = cursor.fetchone()[0]
-        end_date = (
-            datetime.strptime(end_date, "%Y-%m-%d") if end_date else datetime.today()
-        )
-        end_date_str = end_date.strftime("%Y-%m-%d")
-
-        cursor.execute(
-            """
-            SELECT u.name, ug.uid, SUM(
-                CASE
-                    WHEN s.item_score > 0 THEN s.item_score
-                    ELSE
-                        CASE
-                            WHEN i.dtype = 1 THEN 1
-                            WHEN i.dtype = 0 THEN 3
-                            ELSE 0
-                        END
-                END
-            ) as total_score
-            FROM user_gacha ug
-            LEFT JOIN scores s ON ug.item_id = s.item_id
-            LEFT JOIN items i ON ug.item_id = i.id
-            LEFT JOIN users u ON ug.uid = u.uid
-            WHERE ug.date <= ?
-            GROUP BY ug.uid, u.name
-            """,
-            (end_date_str,),
-        )
-        records = cursor.fetchall()
-        conn.close()
-
+        with self.connection() as conn:
+            details = defaultdict(dict)
+            for item_id, key, value in conn.execute("SELECT id, key, value FROM details"):
+                details[item_id][key] = value
+            rows = conn.execute(
+                """SELECT i.id, i.img, i.name, i.dtype, s.item_score
+                   FROM items i LEFT JOIN scores s ON s.item_id = i.id ORDER BY i.rowid"""
+            ).fetchall()
         return [
-            {"name": record[0], "uid": record[1], "total_score": record[2]}
-            for record in records
+            {
+                "id": item_id,
+                "img": self.images.local(img),
+                "name": name,
+                "dtype": dtype,
+                "details": details[item_id],
+                "score": points(dtype, override),
+                "override": override or 0,
+            }
+            for item_id, img, name, dtype, override in rows
         ]
 
-    def fetch_user_daily_scores(self):
-        """查询所有用户的每日得分情况，包括缺失日期得分设为0"""
-        conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
+    @staticmethod
+    def check_ids(conn, ids):
+        if not ids:
+            return
+        existing = {row[0] for row in conn.execute("SELECT id FROM items")}
+        if set(ids) - existing:
+            raise InvalidRequest("有道具已不存在，请刷新图鉴", 409)
 
-        # 获取所有用户
-        cursor.execute("SELECT uid, name FROM users")
-        users = cursor.fetchall()
+    def update_scores(self, item_ids, new_score):
+        """Replace one score tier, moving selected items from any previous tier."""
+        with self.connection(write=True) as conn:
+            self.check_ids(conn, item_ids)
+            conn.execute("UPDATE scores SET item_score = 0 WHERE item_score = ?", (new_score,))
+            conn.executemany(
+                """INSERT INTO scores(item_id, item_score) VALUES (?, ?)
+                   ON CONFLICT(item_id) DO UPDATE SET item_score=excluded.item_score""",
+                [(item_id, new_score) for item_id in dict.fromkeys(item_ids)],
+            )
+            return self.fetch_all_scores(conn)
 
-        # 获取日期范围
-        cursor.execute("SELECT key FROM adtime WHERE id = 2")
-        end_date = cursor.fetchone()[0]
-        end_date = (
-            datetime.strptime(end_date, "%Y-%m-%d") if end_date else datetime.today()
+    @staticmethod
+    def fetch_all_scores(conn):
+        return {
+            str(score): ids
+            for score, ids in conn.execute(
+                """SELECT s.item_score, GROUP_CONCAT(s.item_id)
+                   FROM scores s JOIN items i ON s.item_id=i.id
+                   WHERE s.item_score > 0 GROUP BY s.item_score"""
+            )
+        }
+
+    @staticmethod
+    def submissions(conn, uid, *, public=False):
+        sql = "SELECT date, item_id FROM user_gacha WHERE uid = ?"
+        params = [str(uid)]
+        if public:
+            sql += " AND date <= ?"
+            params.append(dates(conn)["open_date"])
+        by_day = defaultdict(list)
+        for day, item_id in conn.execute(sql + " ORDER BY date, rowid", params):
+            by_day[day].append(item_id or "")
+        return {day: ",".join(ids) for day, ids in by_day.items()}
+
+    def update_user_gacha(self, conn, uid, item_ids, day):
+        if dates(conn)["score_date"] != day:
+            raise InvalidRequest("计分日期已变更，请刷新后再报分", 409)
+        self.check_ids(conn, item_ids)
+        conn.execute("DELETE FROM user_gacha WHERE uid = ? AND date = ?", (str(uid), day))
+        # Repetitions are separate draws. An empty report still counts as submitted.
+        conn.executemany(
+            "INSERT INTO user_gacha(uid, item_id, date) VALUES (?, ?, ?)",
+            [(str(uid), item_id, day) for item_id in item_ids or [""]],
         )
+        return self.submissions(conn, uid)
 
-        cursor.execute("SELECT MIN(date) FROM user_gacha")
-        start_date = cursor.fetchone()[0]
-        start_date = (
-            datetime.strptime(start_date, "%Y-%m-%d") if start_date else end_date
+    @staticmethod
+    def pending(conn):
+        timing = dates(conn)
+        users = conn.execute(
+            """SELECT u.uid, u.name FROM users u
+               WHERE NOT EXISTS (SELECT 1 FROM user_gacha g
+                                 WHERE g.uid=CAST(u.uid AS TEXT) AND g.date=?)
+               ORDER BY u.uid""",
+            (timing["score_date"],),
         )
-
-        # 初始化结果
-        result = []
-
-        # 遍历每一天
-        current_date = start_date
-        while current_date <= end_date:
-            date_str = current_date.strftime("%Y-%m-%d")
-
-            for uid, name in users:
-                cursor.execute(
-                    """
-                    SELECT SUM(
-                        CASE
-                            WHEN s.item_score > 0 THEN s.item_score
-                            ELSE
-                                CASE
-                                    WHEN i.dtype = 1 THEN 1
-                                    WHEN i.dtype = 0 THEN 3
-                                    ELSE 0
-                                END
-                        END
-                    ) as daily_score
-                    FROM user_gacha ug
-                    LEFT JOIN scores s ON ug.item_id = s.item_id
-                    LEFT JOIN items i ON ug.item_id = i.id
-                    WHERE ug.uid = ? AND ug.date = ?
-                    """,
-                    (uid, date_str),
-                )
-                score = cursor.fetchone()[0] or 0
-                result.append(
-                    {"name": name, "uid": uid, "date": date_str, "daily_score": score}
-                )
-
-            current_date += timedelta(days=1)
-
-        conn.close()
-        return result
+        return {
+            **timing,
+            "missing": [{"uid": uid, "name": name} for uid, name in users],
+            "registered": conn.execute("SELECT COUNT(*) FROM users").fetchone()[0],
+        }
 
     def insert_custom_item(self, img, name):
-        """插入自定义数据到 items 表，dtype 固定为 2"""
-        conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
-
-        # 生成唯一ID
         item_id = str(uuid.uuid4())
-
-        # 插入数据
-        cursor.execute(
-            """
-            INSERT INTO items (id, img, name, dtype) VALUES (?, ?, ?, ?)
-            """,
-            (item_id, img, name, 2),
-        )
-
-        cursor.execute(
-            """
-            INSERT OR IGNORE INTO scores (item_id, item_score) VALUES (?, ?)
-            """,
-            (item_id, 0),  # 默认分数为0
-        )
-
-        conn.commit()
-        conn.close()
-
+        with self.connection(write=True) as conn:
+            conn.execute(
+                "INSERT INTO items(id, img, name, dtype) VALUES (?, ?, ?, 2)", (item_id, img, name)
+            )
+            conn.execute("INSERT INTO scores(item_id, item_score) VALUES (?, 0)", (item_id,))
         return {"id": item_id, "img": img, "name": name, "dtype": 2}
 
-    def delete_custom_items(self):
-        """删除所有 dtype = 2 的数据以及它们在 scores 表中的数据"""
-        conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
-
-        # 查找所有 dtype = 2 的 item 的 id
-        cursor.execute(
-            """
-            SELECT id FROM items WHERE dtype = ?
-            """,
-            (2,),
-        )
-        item_ids = [row[0] for row in cursor.fetchall()]
-
-        # 删除 items 表中 dtype = 2 的数据
-        cursor.execute(
-            """
-            DELETE FROM items WHERE dtype = ?
-            """,
-            (2,),
-        )
-
-        # 删除 scores 表中对应的 item_id 数据
-        cursor.executemany(
-            """
-            DELETE FROM scores WHERE item_id = ?
-            """,
-            [(item_id,) for item_id in item_ids],
-        )
-
-        conn.commit()
-        conn.close()
-
-        return {"deleted_items_count": len(item_ids)}
-
-    def update_adtime_date(self, ad_id, new_date):
-        """更新adtime表中指定id的日期"""
-        conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
-
-        # 更新指定id的日期
-        cursor.execute(
-            """
-            UPDATE adtime SET key = ? WHERE id = ?
-            """,
-            (new_date, ad_id),
-        )
-
-        conn.commit()
-        conn.close()
-
-        return {"id": ad_id, "new_date": new_date}
-
-    def fetch_all_adtime(self):
-        """获取adtime表中所有时间"""
-        conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
-
-        cursor.execute(
-            """
-            SELECT id, key FROM adtime
-            """
-        )
-        records = cursor.fetchall()
-
-        conn.close()
-        return [{"id": record[0], "date": record[1]} for record in records]
-
-    def clear_data(self):
-        """清空数据库中的数据（开发测试用）"""
-        conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
-
-        cursor.execute("DELETE FROM items")
-        cursor.execute("DELETE FROM details")
-        cursor.execute("DELETE FROM scores")
-        cursor.execute("DELETE FROM users")
-        cursor.execute("DELETE FROM user_gacha")
-
-        conn.commit()
-        conn.close()
-
-
-if __name__ == "__main__":
-    db_manager = DBManager(".data.db")
-    db_manager.update_scores("ls101472", "1")
+    def delete_custom_item(self, item_id):
+        with self.connection(write=True) as conn:
+            if not conn.execute("SELECT 1 FROM items WHERE dtype=2 AND id=?", (item_id,)).fetchone():
+                raise InvalidRequest("找不到自定义道具", 404)
+            if conn.execute("SELECT 1 FROM user_gacha WHERE item_id=?", (item_id,)).fetchone():
+                raise InvalidRequest("该道具已有报分记录，不能删除", 409)
+            conn.execute("DELETE FROM scores WHERE item_id=?", (item_id,))
+            conn.execute("DELETE FROM details WHERE id=?", (item_id,))
+            conn.execute("DELETE FROM items WHERE id=?", (item_id,))
+        # Files may still be referenced by snapshots.
+        return {"deleted_items_count": 1}
