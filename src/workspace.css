@@ -27,14 +27,6 @@
   width: min(44%, 486px);
   pointer-events: none;
 }
-.unlock {
-  display: grid;
-  justify-items: center;
-  align-items: start;
-}
-.unlock .form-panel {
-  margin-top: 8vh;
-}
 
 /* Management */
 .settings-nav {
@@ -173,8 +165,7 @@ progress {
   width: 172px;
   font-weight: 700;
 }
-.date-actions .text-action,
-.split-title .text-action {
+.date-actions .text-action {
   color: #144897;
 }
 /* Catalog */
@@ -571,9 +562,6 @@ progress {
   .form-panel {
     padding: 28px 24px;
     gap: 18px;
-  }
-  .unlock .form-panel {
-    margin-top: 4vh;
   }
   .management-grid,
   .picker-grid {

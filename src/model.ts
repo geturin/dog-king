@@ -1,5 +1,5 @@
 export type User = { uid: number; name: string }
-export type Session = { user: User | null; admin_required: boolean; demo: boolean }
+export type Session = { user: User | null; demo: boolean }
 export type Item = {
   id: string
   name: string

@@ -1,13 +1,10 @@
 """Dog King routes used by the shared API and the stand-alone Cloud web server."""
 
-import hmac
 import os
-import secrets
 from datetime import date
 from pathlib import Path
-from urllib.parse import unquote
 
-from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Header, Request, Response, UploadFile
+from fastapi import APIRouter, BackgroundTasks, FastAPI, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
@@ -25,25 +22,6 @@ PREFIX = "/dogking"
 
 def data_root():
     return Path(os.getenv("DOGKING_DATA_DIR") or Path(__file__).resolve().parent).resolve()
-
-
-def admin_key(root):
-    if os.getenv("DOGKING_OPEN_ADMIN") == "1":
-        return ""
-    if key := os.getenv("DOGKING_ADMIN_KEY"):
-        return key
-    path = root / ".admin-key"
-    if not path.exists():
-        try:
-            with path.open("x", encoding="utf-8") as file:
-                path.chmod(0o600)
-                file.write(secrets.token_urlsafe(20))
-        except FileExistsError:
-            pass
-    key = path.read_text(encoding="utf-8").strip()
-    if not key:
-        raise RuntimeError("管理口令文件为空")
-    return key
 
 
 class Body(BaseModel):
@@ -80,7 +58,6 @@ def install_dogking(app: FastAPI, root: Path | None = None):
     db = DBManager(root / "dogkingSQLite.db")
     library = Library(db)
     sync = CatalogSync(db)
-    key = admin_key(root)
     demo = os.getenv("DOGKING_DEMO") == "1"
     router = APIRouter(prefix=PREFIX)
 
@@ -88,12 +65,6 @@ def install_dogking(app: FastAPI, root: Path | None = None):
     @app.exception_handler(ImageError)
     async def explain_error(request, exc):
         return JSONResponse({"detail": str(exc)}, status_code=getattr(exc, "status", 400))
-
-    def admin(x_dogking_admin: str = Header(default="")):
-        if key and not hmac.compare_digest(unquote(x_dogking_admin).encode(), key.encode()):
-            raise InvalidRequest("管理口令不正确", 403)
-
-    admin_only = [Depends(admin)]
 
     @router.get("/images/{name}")
     def image(name: str):
@@ -201,7 +172,7 @@ def install_dogking(app: FastAPI, root: Path | None = None):
         response.headers["Cache-Control"] = "private, no-store"
         with db.connection() as conn:
             user = accounts.current_user(conn, request.cookies.get(COOKIE), required=False)
-            return {"user": user, "demo": demo, "admin_required": bool(key)}
+            return {"user": user, "demo": demo}
 
     @router.post("/updateUserScore/")
     def submit(body: Report, request: Request):
@@ -211,12 +182,12 @@ def install_dogking(app: FastAPI, root: Path | None = None):
                 raise InvalidRequest("只能为自己报分", 403)
             return db.update_user_gacha(conn, user["uid"], item_ids(body.value), body.date)
 
-    @router.get("/pending", dependencies=admin_only)
+    @router.get("/pending")
     def pending():
         with db.connection() as conn:
             return db.pending(conn)
 
-    @router.post("/updateAdTime/", dependencies=admin_only)
+    @router.post("/updateAdTime/")
     def update_date(id: int, date: date):
         if id not in (1, 2):
             raise InvalidRequest("日期类型无效")
@@ -224,21 +195,21 @@ def install_dogking(app: FastAPI, root: Path | None = None):
             conn.execute("UPDATE adtime SET key=? WHERE id=?", (date.isoformat(), id))
         return {"id": id, "new_date": date}
 
-    @router.post("/scoreUpdate/", dependencies=admin_only)
+    @router.post("/scoreUpdate/")
     def update_tier(body: Tier):
         return db.update_scores(item_ids(body.value), body.key)
 
-    @router.get("/sync", dependencies=admin_only)
+    @router.get("/sync")
     def sync_status():
         return sync.status()
 
-    @router.post("/updateItem/", status_code=202, dependencies=admin_only)
+    @router.post("/updateItem/", status_code=202)
     def refresh_items(background: BackgroundTasks):
         if sync.begin():
             background.add_task(sync.run)
         return sync.status()
 
-    @router.post("/insertCustom/", dependencies=admin_only)
+    @router.post("/insertCustom/")
     def add_item(name: str, file: UploadFile | None = None, img: str | None = None):
         if not 0 < len(name.strip()) <= 80:
             raise InvalidRequest("道具名称需为 1 到 80 个字符")
@@ -250,7 +221,7 @@ def install_dogking(app: FastAPI, root: Path | None = None):
             raise InvalidRequest("请上传图片")
         return db.insert_custom_item(local, name.strip())
 
-    @router.post("/delCustom/", dependencies=admin_only)
+    @router.post("/delCustom/")
     def delete_item(id: str):
         return db.delete_custom_item(id)
 

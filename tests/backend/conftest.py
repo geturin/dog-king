@@ -14,9 +14,7 @@ def picture():
 
 
 @pytest.fixture
-def app_db(tmp_path, monkeypatch):
-    monkeypatch.setenv("DOGKING_ADMIN_KEY", "test-admin")
-    monkeypatch.delenv("DOGKING_OPEN_ADMIN", raising=False)
+def app_db(tmp_path):
     api = FastAPI()
     db = install_dogking(api, tmp_path)
     db.save_catalog(
@@ -39,11 +37,6 @@ def db(app_db):
 def client(app_db):
     with TestClient(app_db[0], base_url="https://testserver/dogking/") as client:
         yield client
-
-
-@pytest.fixture
-def admin():
-    return {"X-Dogking-Admin": "test-admin"}
 
 
 @pytest.fixture

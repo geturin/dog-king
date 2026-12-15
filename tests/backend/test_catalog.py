@@ -23,13 +23,13 @@ def test_parse_lists_and_ignore_tracking_query():
         parse_page("<html></html>", 0)
 
 
-def test_invalid_upload_or_source(client, admin, db):
+def test_invalid_upload_or_source(client, db):
     for url in ["http://img.gamewith.jp/1", "https://unknown.example/1", "file:///missing"]:
         with pytest.raises(ImageError):
             db.images.download(url)
     assert (
         client.post(
-            "insertCustom/?name=生菜", headers=admin, files={"file": ("pic.jpg", b"bad", "image/jpeg")}
+            "insertCustom/?name=生菜", files={"file": ("pic.jpg", b"bad", "image/jpeg")}
         ).status_code
         == 400
     )
@@ -37,12 +37,11 @@ def test_invalid_upload_or_source(client, admin, db):
     assert client.get("images/index").status_code == 404
 
 
-def test_custom_and_local_only_images(client, admin, player, picture):
+def test_custom_and_local_only_images(client, player, picture):
     def upload(name):
         return client.post(
             "insertCustom/",
             params={"name": name},
-            headers=admin,
             files={"file": ("name.jpg", picture, "image/jpeg")},
         ).json()
 
@@ -51,16 +50,16 @@ def test_custom_and_local_only_images(client, admin, player, picture):
     assert first["img"] == other["img"] and first["img"].endswith(".webp")
     assert client.get("https://testserver" + first["img"]).content == picture
     assert "immutable" in client.get("https://testserver" + first["img"]).headers["cache-control"]
-    assert client.post("delCustom/", params={"id": other["id"]}, headers=admin).is_success
+    assert client.post("delCustom/", params={"id": other["id"]}).is_success
     assert client.get("https://testserver" + first["img"]).content == picture
     assert client.post(
         "updateUserScore/", json={"uid": 1, "date": "2025-12-23", "value": first["id"]}
     ).is_success
-    assert client.post("delCustom/", params={"id": first["id"]}, headers=admin).status_code == 409
-    assert client.post("delCustom/", params={"id": "w1"}, headers=admin).status_code == 404
+    assert client.post("delCustom/", params={"id": first["id"]}).status_code == 409
+    assert client.post("delCustom/", params={"id": "w1"}).status_code == 404
 
 
-def test_sync_retries_cached_files_and_preserves_scores(client, admin, db, picture, monkeypatch):
+def test_sync_retries_cached_files_and_preserves_scores(client, db, picture, monkeypatch):
     db.update_scores(["w1"], 15)
     db.insert_custom_item(db.images.save(picture), "鸡蛋")
 
@@ -84,8 +83,8 @@ def test_sync_retries_cached_files_and_preserves_scores(client, admin, db, pictu
         return picture
 
     monkeypatch.setattr(images, "read_url", fail_second)
-    assert client.post("updateItem/", headers=admin).status_code == 202
-    status = client.get("sync", headers=admin).json()
+    assert client.post("updateItem/").status_code == 202
+    status = client.get("sync").json()
     assert status["state"] == "done" and status["failed"] == 1
     items = db.fetch_items()
     assert len(items) == 4 and items[0]["score"] == 15 and items[-1]["img"] == PLACEHOLDER

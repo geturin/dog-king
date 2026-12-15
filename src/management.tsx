@@ -1,63 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react"
 import { Link } from "react-router-dom"
-import {
-  CalendarDays,
-  CloudDownload,
-  LockKeyhole,
-  RefreshCw,
-  Trash2,
-  Upload,
-  UsersRound,
-} from "lucide-react"
+import { CalendarDays, CloudDownload, RefreshCw, Trash2, Upload, UsersRound } from "lucide-react"
 import { api, messageOf, post, useResource } from "./api"
-import { Password, useAccount } from "./auth"
 import { dateText, type Entry, type Pending, type SyncStatus } from "./model"
 import { TierEditor } from "./picker"
 import { Avatar, Confirm, LoadState, Notice, Picture } from "./ui"
 
-function Unlock() {
-  const { setAdmin } = useAccount()
-  const [error, setError] = useState("")
-  const [busy, setBusy] = useState(false)
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const key = String(new FormData(event.currentTarget).get("password"))
-    setBusy(true)
-    try {
-      await api("/pending", { admin: key })
-      setAdmin(key)
-    } catch (err) {
-      setError(messageOf(err))
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <main className="container page unlock">
-      <form className="panel form-panel" onSubmit={submit}>
-        <h1>赛事管理</h1>
-        <Password label="管理口令" />
-        <Notice error={error} />
-        <button className="primary wide" disabled={busy}>
-          <LockKeyhole />
-          {busy ? "正在验证…" : "进入管理"}
-        </button>
-      </form>
-    </main>
-  )
-}
-
-function DateSetting({
-  id,
-  initial,
-  admin,
-  onSaved,
-}: {
-  id: 1 | 2
-  initial: string
-  admin: string
-  onSaved?: () => void
-}) {
+function DateSetting({ id, initial, onSaved }: { id: 1 | 2; initial: string; onSaved?: () => void }) {
   const title = id === 1 ? "计分日期" : "开分日期"
   const [value, setValue] = useState(initial)
   const [status, setStatus] = useState("")
@@ -81,8 +30,6 @@ function DateSetting({
       try {
         const saved = await post<{ id: number; new_date: string }>(
           "/updateAdTime/?id=" + id + "&date=" + day,
-          undefined,
-          admin,
         )
         confirmed.current = saved.new_date
         if (version === revision.current) {
@@ -125,9 +72,9 @@ function DateSetting({
   )
 }
 
-function Dates({ admin }: { admin: string }) {
+function Dates() {
   const times = useResource<{ id: number; date: string }[]>("/getadtimes")
-  const pending = useResource<Pending>("/pending", admin)
+  const pending = useResource<Pending>("/pending")
   const info = pending.data
   const score = times.data?.find((row) => row.id === 1)?.date
   const open = times.data?.find((row) => row.id === 2)?.date
@@ -141,8 +88,8 @@ function Dates({ admin }: { admin: string }) {
         </h2>
         {score && open ? (
           <>
-            <DateSetting id={1} admin={admin} initial={score} onSaved={pending.retry} />
-            <DateSetting id={2} admin={admin} initial={open} />
+            <DateSetting id={1} initial={score} onSaved={pending.retry} />
+            <DateSetting id={2} initial={open} />
             <small>选择日期后自动保存，两项可分别调整。</small>
           </>
         ) : (
@@ -186,7 +133,7 @@ function Dates({ admin }: { admin: string }) {
   )
 }
 
-function Sync({ admin, items, reload }: { admin: string; items: Entry[]; reload: () => void }) {
+function Sync({ items, reload }: { items: Entry[]; reload: () => void }) {
   const [status, setStatus] = useState<SyncStatus>()
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
@@ -197,7 +144,7 @@ function Sync({ admin, items, reload }: { admin: string; items: Entry[]; reload:
     let timer: number
     async function poll() {
       try {
-        const state = await api<SyncStatus>("/sync", { admin })
+        const state = await api<SyncStatus>("/sync")
         if (ignore) return
         setStatus(state)
         if (state.state === "running") {
@@ -212,13 +159,13 @@ function Sync({ admin, items, reload }: { admin: string; items: Entry[]; reload:
       ignore = true
       window.clearTimeout(timer)
     }
-  }, [admin, running, reload, attempt])
+  }, [running, reload, attempt])
 
   async function start() {
     setError("")
     setBusy(true)
     try {
-      const next = await post<SyncStatus>("/updateItem/", undefined, admin)
+      const next = await post<SyncStatus>("/updateItem/")
       setStatus(next)
       setAttempt((n) => n + 1)
     } catch (err) {
@@ -266,7 +213,7 @@ function Sync({ admin, items, reload }: { admin: string; items: Entry[]; reload:
   )
 }
 
-function CustomItems({ admin, items, reload }: { admin: string; items: Entry[]; reload: () => void }) {
+function CustomItems({ items, reload }: { items: Entry[]; reload: () => void }) {
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
   const [deleting, remove] = useState<Entry>()
@@ -284,7 +231,7 @@ function CustomItems({ admin, items, reload }: { admin: string; items: Entry[]; 
     setError("")
     setBusy(true)
     try {
-      await post("/insertCustom/?name=" + encodeURIComponent(name), data, admin)
+      await post("/insertCustom/?name=" + encodeURIComponent(name), data)
       form.current?.reset()
       setFileName("")
       reload()
@@ -300,7 +247,7 @@ function CustomItems({ admin, items, reload }: { admin: string; items: Entry[]; 
     remove(undefined)
     setError("")
     try {
-      await post("/delCustom/?id=" + encodeURIComponent(deleting.id), undefined, admin)
+      await post("/delCustom/?id=" + encodeURIComponent(deleting.id))
       reload()
     } catch (err) {
       setError(messageOf(err))
@@ -371,31 +318,23 @@ function CustomItems({ admin, items, reload }: { admin: string; items: Entry[]; 
   )
 }
 
-function Inventory({ admin, tiers }: { admin: string; tiers: boolean }) {
+function Inventory({ tiers }: { tiers: boolean }) {
   const items = useResource<Entry[]>("/getAllItems")
   if (!items.data) return <LoadState {...items} />
-  if (tiers) return <TierEditor initial={items.data} admin={admin} />
+  if (tiers) return <TierEditor initial={items.data} />
   return (
     <div className="management-grid">
-      <Sync items={items.data} admin={admin} reload={items.retry} />
-      <CustomItems items={items.data} admin={admin} reload={items.retry} />
+      <Sync items={items.data} reload={items.retry} />
+      <CustomItems items={items.data} reload={items.retry} />
     </div>
   )
 }
 
 export function Management({ section }: { section: string }) {
-  const { admin, admin_required, setAdmin } = useAccount()
-  if (admin === null) return <Unlock />
   return (
     <main className={`container page ${section === "/item_score" ? "picker-page" : "narrow"}`}>
-      <div className="page-title split-title">
+      <div className="page-title">
         <h1>赛事管理</h1>
-        {admin_required && (
-          <button className="text-action" onClick={() => setAdmin(null)}>
-            <LockKeyhole />
-            退出管理
-          </button>
-        )}
       </div>
       <nav className="settings-nav" aria-label="管理页面">
         {[
@@ -408,11 +347,7 @@ export function Management({ section }: { section: string }) {
           </Link>
         ))}
       </nav>
-      {section === "/date" ? (
-        <Dates admin={admin} />
-      ) : (
-        <Inventory key={section} admin={admin} tiers={section === "/item_score"} />
-      )}
+      {section === "/date" ? <Dates /> : <Inventory key={section} tiers={section === "/item_score"} />}
     </main>
   )
 }

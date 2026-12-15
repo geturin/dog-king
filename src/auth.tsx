@@ -7,8 +7,6 @@ import { LoadState, Notice } from "./ui"
 
 type Account = Session & {
   setUser: (user: User | null) => void
-  admin: string | null
-  setAdmin: (value: string | null) => void
 }
 const AccountContext = createContext<Account | null>(null)
 export function useAccount() {
@@ -18,7 +16,6 @@ export function useAccount() {
 export function AccountProvider({ children }: { children: ReactNode }) {
   const session = useResource<Session>("/session")
   const [user, setUser] = useState<User | null | undefined>(undefined)
-  const [admin, setAdmin] = useState<string | null>(null)
   useEffect(() => {
     try {
       // Remove reversible credentials written by the previous version.
@@ -40,8 +37,6 @@ export function AccountProvider({ children }: { children: ReactNode }) {
         ...session.data,
         user: user === undefined ? session.data.user : user,
         setUser,
-        admin: session.data.admin_required ? admin : "",
-        setAdmin,
       }}
     >
       {children}
@@ -49,7 +44,7 @@ export function AccountProvider({ children }: { children: ReactNode }) {
   )
 }
 
-export function Password({
+function Password({
   label,
   autoComplete = "current-password",
   name = "password",

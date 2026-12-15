@@ -20,7 +20,7 @@ export default defineConfig({
   webServer: [
     { command: python + " tests/preview.py --port 3175", url: "http://127.0.0.1:3175/dogking/session" },
     {
-      command: python + " tests/preview.py --port 3176 --empty --locked",
+      command: python + " tests/preview.py --port 3176 --empty",
       url: "http://127.0.0.1:3176/dogking/session",
     },
   ],

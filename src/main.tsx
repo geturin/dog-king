@@ -23,7 +23,7 @@ const pages = [
 // Management is direct-URL only. Never add these paths to participant navigation.
 const adminRoutes = ["/date", "/item_score", "/items"]
 function Header() {
-  const { user, setUser, setAdmin } = useAccount()
+  const { user, setUser } = useAccount()
   const navigate = useNavigate()
   const [menu, setMenu] = useState<"links" | "account" | null>(null)
   const [error, setError] = useState("")
@@ -66,7 +66,6 @@ function Header() {
     try {
       await post("/logout")
       setUser(null)
-      setAdmin(null)
       navigate("/")
     } catch (e) {
       setError(messageOf(e))

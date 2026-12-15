@@ -12,6 +12,7 @@ test.beforeEach(async ({ page }) => {
     if (url.hostname !== "127.0.0.1" && url.protocol !== "data:")
       errors.push("External request: " + url.hostname)
     if (url.searchParams.has("psw")) errors.push("Credentials in URL")
+    if ("x-dogking-admin" in request.headers()) errors.push("Unexpected management credential")
   })
 })
 test.afterEach(() => expect(errors).toEqual([]))
@@ -141,20 +142,14 @@ test("mobile registration, repeated draws, date protection, replacing a report, 
   expect(await page.evaluate(() => localStorage.getItem("dogkingCredential"))).toBeNull()
 })
 
-test("empty DB, admin access, dates, custom upload, creating a score tier and deleting an unused item", async ({
-  page,
-}) => {
+test("direct management of dates, custom items and score tiers without signing in", async ({ page }) => {
   await visit(page, empty + "/")
   await expect(page.getByText("暂无已公开的积分")).toBeVisible()
   await page.getByText("查看历史记录").click()
   await expect(page.getByText("还没有历史记录")).toBeVisible()
   await expect(page.locator('a[href="/date"],a[href="/item_score"],a[href="/items"]')).toHaveCount(0)
-  await page.goto(empty + "/date")
-  await page.locator("#password").fill("invalid")
-  await page.getByText("进入管理").click()
-  await expect(page.getByRole("alert")).toContainText("不正确")
-  await page.locator("#password").fill("test-admin")
-  await page.getByText("进入管理").click()
+  await visit(page, empty + "/date")
+  await expect(page.locator('input[type="password"]')).toHaveCount(0)
   await expect(page.getByText("还没有选手注册")).toBeVisible()
   await page.locator('input[type="date"]').first().fill("2026-03-02")
   await page.locator('input[type="date"]').last().fill("2026-03-01")
@@ -183,8 +178,12 @@ test("empty DB, admin access, dates, custom upload, creating a score tier and de
   await expect(page.locator(".custom .cart-row")).toHaveCount(0)
   await page.getByText("日期管理").click()
   await expect(page.locator('input[type="date"]').first()).toHaveValue("2026-03-02")
-  await page.getByText("退出管理").click()
-  await expect(page.getByText("进入管理")).toBeVisible()
+  await page.reload()
+  await expect(page.getByLabel("计分日期", { exact: true })).toHaveValue("2026-03-02")
+  await expect(page.getByLabel("开分日期", { exact: true })).toHaveValue("2026-03-01")
+  await expect(page.locator('input[type="password"]')).toHaveCount(0)
+  await visit(page, empty + "/Update")
+  await expect(page.getByRole("heading", { name: "登录报分" })).toBeVisible()
 })
 
 test("a failed request has a working retry and never falls back to live results", async ({ page }) => {

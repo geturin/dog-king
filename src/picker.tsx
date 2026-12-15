@@ -335,7 +335,7 @@ export function ReportPage({ user }: { user: User }) {
   )
 }
 
-export function TierEditor({ initial, admin }: { initial: Entry[]; admin: string }) {
+export function TierEditor({ initial }: { initial: Entry[] }) {
   const [items, setItems] = useState(initial)
   const [tier, setScore] = useState(15)
   const [input, setInput] = useState("15")
@@ -369,7 +369,7 @@ export function TierEditor({ initial, admin }: { initial: Entry[]; admin: string
     setError("")
     setSuccess("")
     try {
-      await post("/scoreUpdate/", { key: tier, value: ids.join(",") }, admin)
+      await post("/scoreUpdate/", { key: tier, value: ids.join(",") })
       setItems(setTier(items, tier, ids))
       setDraft(null)
       setSuccess(`已保存 ${tier} 分档，共 ${ids.length} 件`)

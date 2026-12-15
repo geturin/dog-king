@@ -104,15 +104,10 @@ def main():
     parser.add_argument("--port", type=int, default=3174)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--empty", action="store_true")
-    parser.add_argument("--locked", action="store_true")
     args = parser.parse_args()
     with TemporaryDirectory(prefix="dogking-") as tmp:
         root = Path(tmp)
-        os.environ.update(
-            DOGKING_DATA_DIR=str(root), DOGKING_DEMO="1", DOGKING_OPEN_ADMIN="0" if args.locked else "1"
-        )
-        if args.locked:
-            os.environ["DOGKING_ADMIN_KEY"] = "test-admin"
+        os.environ.update(DOGKING_DATA_DIR=str(root), DOGKING_DEMO="1")
         db = DBManager(root / "dogkingSQLite.db")
         if not args.empty:
             items = seed_catalog(db, PROJECT / "data" if args.catalog else None)
