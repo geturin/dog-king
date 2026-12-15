@@ -353,3 +353,23 @@ test("a player can report before publication and an old tab cannot alter a close
   await changeDate(2, "2026-12-15")
   await admin.close()
 })
+
+test("the SPA handles deep links without claiming data files or missing API routes", async ({
+  request,
+}) => {
+  for (const route of ["/", "/date", "/history/old", "/view?uid=1"]) {
+    const page = await request.get(route)
+    expect(page.ok()).toBeTruthy()
+    expect(page.headers()["content-type"]).toContain("text/html")
+  }
+  for (const route of [
+    "/.env",
+    "/data/.admin-key",
+    "/data/bk/",
+    "/data/dogkingSQLite.db",
+    "/dogking/images/catalog.json",
+    "/dogking/missing",
+  ]) {
+    expect((await request.get(route)).status()).toBe(404)
+  }
+})
