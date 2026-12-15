@@ -1,0 +1,3 @@
+-r requirements.txt
+plyvel==1.5.1; sys_platform != "win32"
+plyvel-ci==1.5.1; sys_platform == "win32"

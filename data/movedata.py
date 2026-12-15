@@ -1,4 +1,5 @@
 import plyvel
+
 from DBManager import DBManager
 
 
@@ -9,9 +10,7 @@ def migrate_data(old_db_path, new_db_manager):
     for key, value in old_db:
         # 解码键值
         score = int(key.decode())  # 键是分数，转换为整数
-        item_ids = (
-            value.decode().split(",") if value else []
-        )  # 值是逗号分隔的 item_id 列表
+        item_ids = value.decode().split(",") if value else []  # 值是逗号分隔的 item_id 列表
 
         # 一次性插入所有 item_ids
         if item_ids:  # 确保 item_ids 非空
