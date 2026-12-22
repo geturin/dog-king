@@ -1,4 +1,4 @@
-"""Synchronize GameWith metadata and images without holding a SQLite write lock."""
+"""Synchronize GameWith and GBF Wiki without holding a SQLite write lock during downloads."""
 
 import hashlib
 import json
@@ -131,7 +131,7 @@ class CatalogSync:
             if self._status["state"] == "running":
                 return False
             self._status.update(
-                state="running", completed=0, total=0, failed=0, message="正在获取道具列表"
+                state="running", completed=0, total=0, failed=0, message="正在获取 GameWith 和 Wiki 图鉴"
             )
             return True
 
@@ -141,6 +141,8 @@ class CatalogSync:
 
     def run(self, refresh=False):
         try:
+            from wiki_catalog import merge_catalog, wiki_items
+
             items = get_catalog()
             self._progress(message="正在保存道具图片")
             paths = localize(self.db.images, (i["img"] for i in items), self._progress, refresh=refresh)
@@ -148,13 +150,17 @@ class CatalogSync:
                 raise CatalogError("全部图片获取失败，已保留旧图鉴")
             for item in items:
                 item["img"] = paths[item["img"]]
+            wiki, source = wiki_items(self.db.images, self._progress, refresh)
+            items, added = merge_catalog(self.db.fetch_items(), items, wiki)
             self.db.save_catalog(items)
             # Keep the last complete snapshot if the source is partially unavailable.
             if not self.status()["failed"]:
                 write_atomic(
                     self.db.images.root / "catalog.json", json.dumps(items, ensure_ascii=False).encode()
                 )
-            self._progress(state="done", message=f"已同步 {len(items)} 件道具")
+            self._progress(
+                state="done", message=f"已同步 {len(items)} 件道具。{source}，本次补充 {added} 件"
+            )
         except (CatalogError, ImageError) as exc:
             self._progress(state="error", message=str(exc))
         except Exception:

@@ -90,11 +90,27 @@ python data/manage.py sync
 python data/manage.py images
 ```
 
-`sync` 从 GameWith 同步武器、召唤石及实际图片，保留旧道具、手动分值和自定义道具。也可以在 `/items` 触发。完整同步后生成 `images/catalog.json`，新服务器可用 `sync --offline` 校验图片散列并导入图鉴。普通同步复用现有文件。需要重新获取来源图片时可加 `--refresh`。
+`sync` 先读取 GameWith 武器和召唤石，再从英文 Wiki 的近期更新补充 SSR 卡池道具。也可以在 `/items` 触发。同步保留旧编号、手动分值和自定义道具。完整同步后生成 `images/catalog.json`，新服务器可用 `sync --offline` 校验图片散列并导入图鉴。普通同步复用现有文件。需要重新获取来源图片时可加 `--refresh`。
+
+Wiki 更新页、详情页及原图缓存在 `images/wiki-source.zip`。一小时内复用缓存，过期后重新请求。若在线读取失败，优先使用上次完整缓存，并在页面显示缓存中的最新实装日。缓存也不可用时保留原图鉴。服务器无法访问 Wiki 时，可在能正常访问的本地运行 `python -X utf8 tests/preview_wiki.py --refresh --export`，将生成的 `.preview/wiki-test/wiki-source.zip` 部署到数据目录的 `images/` 下。上传缓存本身不会更新图鉴。
 
 `images` 将本期和历史库中的旧图片网址下载到本地，只改写本期库。历史库通过 `images/index/` 中的网址索引读取本地文件。旧图有其他可信来源时，配置 `DOGKING_IMAGE_HOSTS` 为逗号分隔的 HTTPS 主机名后再执行，默认允许 `img.gamewith.jp`。未下载的图片显示站内占位图。浏览器不会回退到外站。自定义道具可上传静态 JPG、PNG、WebP，单张上限为 5 MB 和 1200 万像素。
 
 文件按内容去重。历史库可能继续引用旧图片，所以长期保存和迁移时要连同整个 `images/` 目录一起备份。维护命令出现失败时会以非零状态退出，请检查输出后重试。
+
+### 在本地试跑英文 Wiki 新品
+
+装好后端依赖后，在项目根目录执行。测试使用自动清理的临时 SQLite，只读取公开来源，独立于 `/items` 和 `manage.py sync`。
+
+```sh
+python -X utf8 tests/preview_wiki.py
+python -X utf8 tests/preview_wiki.py --date 2026-11-30 --date 2026-12-21
+python -X utf8 tests/preview_wiki.py --offline
+```
+
+默认检查 [Wiki 首页](https://gbf.wiki/Main_Page) 当前列出的更新。较早的批次用 `--date` 指定实装日。公开页面缓存一小时，`--refresh` 可刷新页面。`--offline` 只读取 `.preview/wiki-test/source/` 中已缓存的对应页面和图片。
+
+脚本核对 SSR、Premium Draw 分类和获取方式，再按属性、武器种类和原图内容与 GameWith 去重。缺少日文名时暂用英文名。脚本只向临时库添加差集，并检查再次运行是否仍有新增。若两个来源的图片经过不同压缩，且名称也不同，仍有重复风险。
 
 ### 页面美术
 

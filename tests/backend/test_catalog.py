@@ -2,6 +2,7 @@ import pytest
 
 import catalog
 import images
+import wiki_catalog
 from catalog import CatalogError, CatalogSync, parse_page
 from images import PLACEHOLDER, ImageError
 
@@ -60,6 +61,7 @@ def test_custom_and_local_only_images(client, player, picture):
 
 
 def test_sync_retries_cached_files_and_preserves_scores(client, db, picture, monkeypatch):
+    monkeypatch.setattr(wiki_catalog, "wiki_items", lambda *_: ([], "Wiki"))
     db.update_scores(["w1"], 15)
     db.insert_custom_item(db.images.save(picture), "鸡蛋")
 
@@ -106,6 +108,7 @@ def test_sync_retries_cached_files_and_preserves_scores(client, db, picture, mon
 
 
 def test_import_verified_offline_catalog(db, picture, monkeypatch):
+    monkeypatch.setattr(wiki_catalog, "wiki_items", lambda *_: ([], "Wiki"))
     row = {
         "id": "w1",
         "name": "银杏",
