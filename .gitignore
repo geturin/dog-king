@@ -35,3 +35,19 @@ __pycache__/
 /data/todo.json
 /data/*.log*
 /data/nohup.out
+# Runtime storage and isolated Cloud preview
+/data/images/
+/data/.admin-key
+/data/*.sqlite*
+/data/texts.json
+/.preview/
+.env
+.pytest_cache/
+.ruff_cache/
+playwright-report/
+test-results/
+/public/output.json
+
+/data/*.bak
+/data/*.bk
+/data/.admin-key.*
